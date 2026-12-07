@@ -48,18 +48,35 @@ rga_api version 1.10.6_[3]
 **Xem trực tiếp:** `CAM_PREVIEW=1` mở cửa sổ 640×360 cho mỗi camera qua X11 (MobaXterm).
 Đã xem được hình Tapo thật trên Windows. Xem mục [Chạy](#3-chạy).
 
-**Đang ở:** xong bước 11 (luồng giải mã riêng). **Bước tiếp theo:** NPU (YOLOv5s) chạy trên
-luồng riêng thứ 3, chỉ lấy khung mới nhất (xem ghi chú cuối bước 11).
+### Tiến trình
 
-**Chưa làm:** nguồn USB, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
+**Đang ở:** xong bước 11, mọi thay đổi đã commit. Chưa bắt đầu bước 12.
 
-| Bước | Nội dung | Commit |
+| Bước | Nội dung | Kết quả | Commit |
+|---|---|---|---|
+| 1–7 | Khung dự án, config YAML, nguồn RTSP tự kết nối lại | Tự nối lại khi camera rớt, Ctrl+C thoát sạch | `7112419` |
+| 8 | Giải mã phần cứng MPP (`decode/`) | 2560×1440 đủ 15 fps, khoảng 14% của 1 nhân CPU | `e0befa3` |
+| 9 | Resize + đổi màu bằng RGA (`image/`) | Ảnh YOLO 640×640 + preview 640×360, khoảng 15 ms/khung | `c60193f` |
+| 10 | Xem trực tiếp qua X11 (`display/`) | Đã xem hình Tapo thật trên Windows (khoảng 5 fps qua Tailscale) | `eec6f6e` |
+| 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
+
+Đường đi của dữ liệu hiện tại (mỗi camera):
+
+```
+ luồng nhận                    luồng giải mã
+ ──────────                    ─────────────────────────────────────────────────
+ Tapo (RTSP) → GStreamer ──► hàng đợi ──► MPP giải mã ──► RGA ─┬─► RGB 640×640  (để sẵn cho NPU, chưa dùng)
+                             8 khung      NV12 dma-buf         └─► BGRX 640×360 ─► cửa sổ X11
+```
+
+### Kế hoạch tiếp theo
+
+| Thứ tự | Việc | Ghi chú |
 |---|---|---|
-| 1–7 | Khung dự án, config YAML, nguồn RTSP tự kết nối lại | `7112419` |
-| 8 | Giải mã phần cứng MPP (`decode/`) | `e0befa3` |
-| 9 | Resize + đổi màu bằng RGA (`image/`) | `c60193f` |
-| 10 | Xem trực tiếp qua X11 (`display/`) | "Thêm xem trực tiếp qua X11" |
-| 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | "Tách giải mã và RGA sang luồng riêng" |
+| **12** | **NPU: YOLOv5s** bằng `librknnrt` 2.5.0 | Luồng thứ 3. Luồng giải mã đưa ảnh 640×640 vào "ô chứa khung mới nhất"; NPU chậm thì chỉ bỏ ảnh đã giải mã, không mất GOP (xem ghi chú cuối bước 11). Đổi tọa độ khung về ảnh gốc bằng `scale()`, `padX()`, `padY()` |
+| 13 | Vẽ khung nhận diện, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx) | Thay cho xem bằng X11 khi chạy thật |
+| 14 | Camera USB (C310): `UsbSource` + giải mã MJPEG bằng MPP | Đã tạm để sau |
+| 15 | Việc phụ: `frame_stats`, `config/cameras.example.yaml`, bỏ độ trễ 1 khung của MPP, chạy bằng systemd | |
 
 ---
 
@@ -472,23 +489,27 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 
 ## Lộ trình
 
+Đã xong:
+
 - [x] Khung dự án, CMake, IntelliSense
 - [x] Đọc và kiểm tra config YAML
 - [x] `RtspSource`: nhận khung H.264/H.265 qua appsink, dựng bằng GStreamer API
 - [x] Tự kết nối lại, watchdog, backoff
-- [x] Commit git lần đầu
 - [x] `mpp_decoder`: giải mã H.265/H.264 bằng phần cứng ra NV12 dma-buf
 - [x] RGA: resize NV12 thành RGB 640×640 letterbox và BGRX 640×360, zero-copy qua dma-buf
 - [x] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm), bật bằng `CAM_PREVIEW=1`
-- [ ] Tạo `config/cameras.example.yaml`
-- [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
-      vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
-- [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
 - [x] Tách giải mã + RGA sang luồng riêng, hàng đợi không chặn luồng nhận
-- [ ] Bỏ độ trễ 1 khung của MPP (put/get bất đồng bộ)
-- [ ] `mpp_decoder` cho MJPEG (camera USB)
+
+Chưa làm (theo thứ tự nên làm):
+
 - [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây), luồng riêng nhận khung mới nhất
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
+- [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
+      vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
+- [ ] `mpp_decoder` cho MJPEG (camera USB)
+- [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
+- [ ] Tạo `config/cameras.example.yaml`
+- [ ] Bỏ độ trễ 1 khung của MPP (put/get bất đồng bộ)
 - [ ] Chạy như service (systemd), đường dẫn config `/etc/cam-manager/`
 
 ---
