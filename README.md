@@ -67,7 +67,7 @@ rga_api version 1.10.6_[3]
 | 10 | Xem trực tiếp qua X11 (`display/`) | Đã xem hình Tapo thật trên Windows (khoảng 5 fps qua Tailscale) | `eec6f6e` |
 | 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
 | 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | `831d4b2` |
-| 13 | Vẽ khung + nhãn, mã hóa H.264 (MPP), phát qua mediamtx (`encode/`) | Phát 1280×720 đủ 15 fps, ~2 Mbit/s, tự nối lại khi server tắt/bật | chưa commit |
+| 13 | Vẽ khung + nhãn, mã hóa H.264 (MPP), phát qua mediamtx (`encode/`) | Phát 1280×720 đủ 15 fps, ~2 Mbit/s, tự nối lại khi server tắt/bật | `9873886` |
 
 Đường đi của dữ liệu hiện tại (mỗi camera):
 
