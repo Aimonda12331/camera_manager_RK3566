@@ -15,7 +15,7 @@
 //       // f.ptr: đọc được bằng CPU (chậm hơn, chỉ dùng khi debug)
 //   });
 //
-// Luồng: mỗi MppDecoder chỉ được gọi từ MỘT luồng (thường là luồng của source).
+// Luồng: mỗi MppDecoder chỉ được gọi từ MỘT luồng (luồng của pipeline::DecodeWorker).
 // =============================================================================
 
 #include <cstddef>

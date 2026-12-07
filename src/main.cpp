@@ -18,6 +18,7 @@
 #include "decode/mpp_decoder.hpp"
 #include "display/x11_preview.hpp"
 #include "image/rga_resizer.hpp"
+#include "pipeline/decode_worker.hpp"
 
 namespace {
 
@@ -34,22 +35,25 @@ std::string describe(const camera::CameraConfig& c) {
            "@" + std::to_string(c.fps);
 }
 
-// Một camera đang chạy + bộ giải mã + bộ resize + bộ đếm của nó
+// Một camera đang chạy: 2 luồng
+//   luồng nhận  (src)    : RTSP → khung nén → worker->submit()   (không bao giờ chặn)
+//   luồng giải mã (worker): MPP → NV12 → RGA (yolo + preview) → cửa sổ X11
 struct Running {
     // THỨ TỰ QUAN TRỌNG: thành viên bị hủy theo thứ tự NGƯỢC khai báo.
-    // dec, toYolo, toPreview khai báo trước src → src (và luồng gọi chúng) bị hủy
-    // trước, rồi mới hủy chúng. Đảo lại thì luồng của src có thể gọi vào object
-    // đã bị hủy → crash.
-    std::unique_ptr<decode::MppDecoder> dec;         // chỉ dùng trên luồng của src
+    //   src hủy đầu tiên   → luồng nhận dừng, không còn ai gọi worker->submit()
+    //   worker hủy kế tiếp → luồng giải mã dừng, không còn ai dùng RGA / preview
+    //   rồi mới tới preview, toPreview, toYolo.
+    // Đảo thứ tự thì một luồng có thể gọi vào object đã bị hủy → crash.
     std::unique_ptr<image::RgaResizer> toYolo;       // NV12 → RGB 640x640 letterbox (đầu vào NPU)
     std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11)
     std::unique_ptr<display::X11Preview> preview;    // cửa sổ X11, chỉ có khi CAM_PREVIEW=1
-    std::unique_ptr<camera::RtspSource> src;
+    std::unique_ptr<pipeline::DecodeWorker> worker;  // luồng giải mã + RGA
+    std::unique_ptr<camera::RtspSource> src;         // luồng nhận
 
     std::atomic<uint64_t> frames{0}, keyframes{0}, bytes{0};   // khung nén nhận được
     std::atomic<uint64_t> decoded{0};                          // khung đã giải mã ra NV12
     std::atomic<uint64_t> rgaUs{0}, rgaCount{0};               // tổng thời gian RGA (µs), số lần
-    bool snapshotDone = false;                                 // chỉ dùng trên luồng của src
+    bool snapshotDone = false;                                 // chỉ dùng trên luồng giải mã
 };
 
 // Lưu khung đầu tiên: ảnh gốc NV12 + 2 ảnh RGA ra, để kiểm tra bằng mắt
@@ -92,6 +96,11 @@ int main(int argc, char* argv[]) {
     // camera (ảnh giải mã NV12 + ảnh sau RGA) ra file, kiểm tra ảnh có đúng không
     const char* snapshotDir = std::getenv("CAM_SNAPSHOT_DIR");
 
+    // CAM_TEST_SLOW_MS=60 : ngủ thêm N ms mỗi khung trên luồng giải mã, giả lập việc
+    // nặng (vd NPU) để thử luồng nhận không bị chặn và cơ chế bỏ khung tới khung I
+    const char* slowEnv = std::getenv("CAM_TEST_SLOW_MS");
+    const int slowMs = slowEnv ? std::atoi(slowEnv) : 0;
+
     // CAM_PREVIEW=1 : mở cửa sổ xem trước cho mỗi camera qua X11 (MobaXterm)
     // CAM_PREVIEW_SINK : thay ximagesink bằng sink khác (để thử khi không có X11)
     const char* previewEnv = std::getenv("CAM_PREVIEW");
@@ -114,7 +123,6 @@ int main(int argc, char* argv[]) {
 
         auto r = std::make_unique<Running>();
         try {
-            r->dec = std::make_unique<decode::MppDecoder>(c.codec);
             r->toYolo = std::make_unique<image::RgaResizer>(
                 640, 640, image::PixelFormat::RGB888, image::Fit::Letterbox);
             r->toPreview = std::make_unique<image::RgaResizer>(
@@ -132,59 +140,67 @@ int main(int argc, char* argv[]) {
                 camera::logLine("[" + c.name + "] " + e.what(), true);
             }
         }
-        r->src = std::make_unique<camera::RtspSource>(c);
         Running* p = r.get();   // lambda giữ con trỏ thô; r sống tới cuối main nên an toàn
         const std::string name = c.name;
 
-        // Callback chạy trên luồng của source. Giải mã (MPP) và resize (RGA) bằng
-        // phần cứng đều chỉ vài ms / khung nên tạm làm ngay tại đây. Khi thêm NPU
-        // (~55 ms / khung) sẽ tách sang luồng riêng để không chặn việc nhận khung.
+        // ----- Luồng giải mã: mỗi khung NV12 từ MPP → RGA → preview -----
+        // Chạy trên luồng riêng của DecodeWorker, nên chậm cũng không chặn luồng nhận.
+        auto onDecoded = [p, name, snapshotDir, slowMs](const decode::DecodedFrame& d) {
+            p->decoded++;
+
+            // Mô tả buffer NV12 của MPP cho RGA (zero-copy: chỉ truyền fd)
+            image::ImageView v;
+            v.fd      = d.fd;
+            v.width   = d.width;
+            v.height  = d.height;
+            v.wstride = d.horStride;   // NV12: 1 byte/điểm ở mặt Y → stride byte = stride điểm ảnh
+            v.hstride = d.verStride;
+            v.format  = image::PixelFormat::NV12;
+
+            bool ok1 = p->toYolo->process(v);
+            bool ok2 = p->toPreview->process(v);
+            if (ok1 && ok2) {
+                double ms = p->toYolo->lastMs() + p->toPreview->lastMs();
+                p->rgaUs += static_cast<uint64_t>(ms * 1000);
+                p->rgaCount++;
+            }
+
+            // Đưa ảnh BGRX 640x360 lên cửa sổ. CPU đọc dma-buf RGA vừa ghi →
+            // phải đồng bộ cache trước (beginCpuAccess) rồi mới copy.
+            if (ok2 && p->preview && p->preview->alive()) {
+                const image::DmaBuffer& b = p->toPreview->buffer();
+                const image::ImageView o = p->toPreview->output();
+                b.beginCpuAccess();
+                p->preview->push(b.data(), o.wstride * image::bytesPerPixel(o.format));
+                b.endCpuAccess();
+            }
+
+            if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
+
+            if (p->snapshotDone) return;
+            p->snapshotDone = true;
+            camera::logLine("[" + name + "] khung đầu tiên: " +
+                            std::to_string(d.width) + "x" + std::to_string(d.height) +
+                            " NV12 fd=" + std::to_string(d.fd) +
+                            "  RGA yolo " + std::to_string(p->toYolo->lastMs()) + " ms" +
+                            ", preview " + std::to_string(p->toPreview->lastMs()) + " ms");
+            if (snapshotDir) saveSnapshot(snapshotDir, name, d, *p->toYolo, *p->toPreview);
+        };
+        try {
+            r->worker = std::make_unique<pipeline::DecodeWorker>(name, c.codec, onDecoded);
+        } catch (const std::exception& e) {
+            camera::logLine("[" + c.name + "] " + e.what(), true);
+            continue;
+        }
+
+        // ----- Luồng nhận: chỉ đếm + chuyển khung nén sang luồng giải mã -----
         // start() luôn thành công: camera tắt lúc đầu thì source tự thử lại.
-        bool ok = r->src->start([p, name, snapshotDir](const camera::EncodedFrame& f) {
+        r->src = std::make_unique<camera::RtspSource>(c);
+        bool ok = r->src->start([p](const camera::EncodedFrame& f) {
             p->frames++;
             p->bytes += f.data.size();
             if (f.keyframe) p->keyframes++;
-
-            p->dec->decode(f.data.data(), f.data.size(), f.ptsNs,
-                           [p, &name, snapshotDir](const decode::DecodedFrame& d) {
-                p->decoded++;
-
-                // Mô tả buffer NV12 của MPP cho RGA (zero-copy: chỉ truyền fd)
-                image::ImageView v;
-                v.fd      = d.fd;
-                v.width   = d.width;
-                v.height  = d.height;
-                v.wstride = d.horStride;   // NV12: 1 byte/điểm ở mặt Y → stride byte = stride điểm ảnh
-                v.hstride = d.verStride;
-                v.format  = image::PixelFormat::NV12;
-
-                bool ok1 = p->toYolo->process(v);
-                bool ok2 = p->toPreview->process(v);
-                if (ok1 && ok2) {
-                    double ms = p->toYolo->lastMs() + p->toPreview->lastMs();
-                    p->rgaUs += static_cast<uint64_t>(ms * 1000);
-                    p->rgaCount++;
-                }
-
-                // Đưa ảnh BGRX 640x360 lên cửa sổ. CPU đọc dma-buf RGA vừa ghi →
-                // phải đồng bộ cache trước (beginCpuAccess) rồi mới copy.
-                if (ok2 && p->preview && p->preview->alive()) {
-                    const image::DmaBuffer& b = p->toPreview->buffer();
-                    const image::ImageView o = p->toPreview->output();
-                    b.beginCpuAccess();
-                    p->preview->push(b.data(), o.wstride * image::bytesPerPixel(o.format));
-                    b.endCpuAccess();
-                }
-
-                if (p->snapshotDone) return;
-                p->snapshotDone = true;
-                camera::logLine("[" + name + "] khung đầu tiên: " +
-                                std::to_string(d.width) + "x" + std::to_string(d.height) +
-                                " NV12 fd=" + std::to_string(d.fd) +
-                                "  RGA yolo " + std::to_string(p->toYolo->lastMs()) + " ms" +
-                                ", preview " + std::to_string(p->toPreview->lastMs()) + " ms");
-                if (snapshotDir) saveSnapshot(snapshotDir, name, d, *p->toYolo, *p->toPreview);
-            });
+            p->worker->submit(f);   // copy vào hàng đợi, không chặn
         });
         if (ok) running.push_back(std::move(r));
     }
@@ -206,6 +222,8 @@ int main(int argc, char* argv[]) {
             uint64_t d = r->decoded.exchange(0);
             uint64_t rgaUs = r->rgaUs.exchange(0);
             uint64_t rgaN  = r->rgaCount.exchange(0);
+            uint64_t drop  = r->worker->takeDropped();
+            size_t   qMax  = r->worker->takeMaxDepth();
             // Thời gian RGA trung bình mỗi khung (cả 2 lần resize), 1 chữ số thập phân
             char rga[16];
             std::snprintf(rga, sizeof(rga), "%.1f", rgaN ? rgaUs / 1000.0 / rgaN : 0.0);
@@ -213,10 +231,13 @@ int main(int argc, char* argv[]) {
             // pkt = số gói nén nhận được / giây (có thể gồm cả gói chỉ chứa SEI)
             // dec = số khung giải mã ra ảnh / giây = fps THẬT của camera
             // rga = ms RGA trung bình / khung (yolo + preview)
+            // q = số khung nhiều nhất đang chờ trong hàng đợi giải mã (0-1 là theo kịp)
+            // drop = số khung bị bỏ vì luồng giải mã không theo kịp
             camera::logLine("[" + r->src->config().name + "] " +
                             (r->src->connected() ? "online " : "OFFLINE ") +
                             "pkt=" + std::to_string(f) + "  dec=" + std::to_string(d) + " fps  " +
-                            "rga=" + rga + " ms  " +
+                            "rga=" + rga + " ms  q=" + std::to_string(qMax) +
+                            " drop=" + std::to_string(drop) + "  " +
                             std::to_string(b * 8 / 1000) + " kbit/s  key=" + std::to_string(k) +
                             "  reconnect=" + std::to_string(r->src->reconnects()));
         }

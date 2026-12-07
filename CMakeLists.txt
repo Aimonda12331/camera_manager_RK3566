@@ -55,9 +55,17 @@ target_include_directories(display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(display PUBLIC PkgConfig::GST)
 target_compile_options(display PRIVATE -Wall -Wextra)
 
+# Thư viện ghép các bước: hàng đợi + luồng giải mã riêng cho mỗi camera
+add_library(pipeline STATIC
+    src/pipeline/decode_worker.cpp
+)
+target_include_directories(pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(pipeline PUBLIC camera decode Threads::Threads)
+target_compile_options(pipeline PRIVATE -Wall -Wextra)
+
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode image display)
+target_link_libraries(cam_manager PRIVATE camera decode image display pipeline)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)

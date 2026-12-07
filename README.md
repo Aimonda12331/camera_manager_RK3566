@@ -22,6 +22,9 @@ Mục tiêu tiếp theo là nhận diện vật thể bằng NPU, rồi phát l�
 - RGB 640×640 letterbox: đầu vào cho YOLO.
 - BGRX 640×360: dùng cho hiển thị.
 
+Mỗi camera chạy **2 luồng**: luồng nhận (RTSP) chỉ chuyển khung nén vào hàng đợi,
+luồng giải mã làm MPP + RGA + preview. Việc xử lý chậm không còn chặn được luồng nhận.
+
 Camera Tapo 2560×1440 chạy đủ **15 fps**, RGA mất khoảng 15 ms mỗi khung cho cả hai ảnh,
 cả chương trình dùng khoảng **11–14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
@@ -33,18 +36,20 @@ rga_api version 1.10.6_[3]
 [mpp] info change: 2560x1440  stride 2752x1440  buf 6966 KB
 [rga] letterbox 2560x1440 → 640x360 tại (0,140) trong 640x640
 [tapo_c222] khung đầu tiên: 2560x1440 NV12 fd=27  RGA yolo 9.95 ms, preview 7.09 ms
-[tapo_c222] online pkt=27  dec=15 fps  rga=14.8 ms  1004 kbit/s  key=0  reconnect=0
+[tapo_c222] online pkt=27  dec=15 fps  rga=14.3 ms  q=2 drop=0  1141 kbit/s  key=0  reconnect=0
 ```
 
 - `pkt`: số gói nén nhận được mỗi giây. Tapo gửi thêm các gói chỉ chứa SEI, nên con số này lớn hơn fps.
 - `dec`: số khung giải mã ra ảnh mỗi giây, đây là **fps thật**.
 - `rga`: thời gian RGA trung bình mỗi khung, tính cả 2 lần resize.
+- `q`: số khung nhiều nhất đang chờ trong hàng đợi giải mã trong giây vừa qua. 0–3 là theo kịp, 8 là đầy.
+- `drop`: số khung bị bỏ vì luồng giải mã không theo kịp. Bình thường phải là 0.
 
 **Xem trực tiếp:** `CAM_PREVIEW=1` mở cửa sổ 640×360 cho mỗi camera qua X11 (MobaXterm).
 Đã xem được hình Tapo thật trên Windows. Xem mục [Chạy](#3-chạy).
 
-**Đang ở:** xong bước 10 (preview). **Bước tiếp theo:** NPU (YOLOv5s), trước đó cần tách
-giải mã/RGA sang luồng riêng vì NPU mất khoảng 55 ms mỗi khung.
+**Đang ở:** xong bước 11 (luồng giải mã riêng). **Bước tiếp theo:** NPU (YOLOv5s) chạy trên
+luồng riêng thứ 3, chỉ lấy khung mới nhất (xem ghi chú cuối bước 11).
 
 **Chưa làm:** nguồn USB, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
 
@@ -54,6 +59,7 @@ giải mã/RGA sang luồng riêng vì NPU mất khoảng 55 ms mỗi khung.
 | 8 | Giải mã phần cứng MPP (`decode/`) | `e0befa3` |
 | 9 | Resize + đổi màu bằng RGA (`image/`) | `c60193f` |
 | 10 | Xem trực tiếp qua X11 (`display/`) | "Thêm xem trực tiếp qua X11" |
+| 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | "Tách giải mã và RGA sang luồng riêng" |
 
 ---
 
@@ -61,7 +67,7 @@ giải mã/RGA sang luồng riêng vì NPU mất khoảng 55 ms mỗi khung.
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện "camera", "decode", "image", "display" + chương trình cam_manager
+├── CMakeLists.txt              # thư viện "camera", "decode", "image", "display", "pipeline" + cam_manager
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -78,6 +84,9 @@ cam-manager/
 │   └── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
 ├── include/display/
 │   └── x11_preview.hpp         # class X11Preview: cửa sổ xem trước qua X11
+├── include/pipeline/
+│   ├── bounded_queue.hpp       # BoundedQueue<T>: hàng đợi giới hạn, tryPush không chặn
+│   └── decode_worker.hpp       # class DecodeWorker: hàng đợi + luồng giải mã MPP
 ├── src/
 │   ├── main.cpp                # đọc config → camera → giải mã → RGA → preview → in fps
 │   ├── camera/
@@ -89,8 +98,10 @@ cam-manager/
 │   ├── image/
 │   │   ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
 │   │   └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
-│   └── display/
-│       └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, bỏ khung khi chậm
+│   ├── display/
+│   │   └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, bỏ khung khi chậm
+│   └── pipeline/
+│       └── decode_worker.cpp   # submit() / run(), bỏ khung tới khung I khi đầy
 ├── tools/
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
 │   └── demo.yaml
@@ -150,6 +161,7 @@ Mỗi camera mở một cửa sổ 640×360. Đó là ảnh RGA thu nhỏ từ k
 | `CAM_PREVIEW=1` | Mở cửa sổ xem trước |
 | `CAM_PREVIEW_SINK="..."` | Thay `ximagesink` bằng sink khác, ví dụ `"jpegenc ! multifilesink location=/tmp/p_%03d.jpg"` để thử khi không có X11 |
 | `CAM_SNAPSHOT_DIR=/tmp` | Lưu khung đầu tiên (ảnh gốc NV12 và 2 ảnh RGA) ra file |
+| `CAM_TEST_SLOW_MS=100` | Chỉ để thử: ngủ thêm N ms mỗi khung trên luồng giải mã, giả lập xử lý chậm |
 
 Lưu ý:
 - Không thấy cửa sổ: xem ở **màn hình thứ hai** hoặc phía sau cửa sổ MobaXterm, tìm biểu tượng
@@ -390,6 +402,36 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
 - Lần đầu "không thấy hình": cửa sổ có mở nhưng nằm ở màn hình thứ hai / phía sau,
   hoặc chạy thiếu `CAM_PREVIEW=1`, hoặc chạy trong terminal VS Code (không có `DISPLAY`).
 
+### Bước 11: Tách giải mã và RGA sang luồng riêng (module `pipeline/`)
+
+- Trước đây MPP + RGA + preview chạy ngay trong callback của **luồng nhận**. Thêm việc nặng
+  (NPU khoảng 55 ms/khung) vào đó thì luồng nhận đứng chờ, appsink đầy, mất gói, watchdog tưởng camera rớt.
+- Giờ mỗi camera có 2 luồng:
+  ```
+  luồng nhận (RtspSource)                 luồng giải mã (DecodeWorker)
+  RTSP → khung nén ──submit()──► hàng đợi 8 khung ──► MPP → NV12 → RGA → preview
+                     copy, không chặn
+  ```
+- **`BoundedQueue<T>`** (header-only): `tryPush()` **không bao giờ chặn**, đầy thì trả về `false`.
+  `pop(timeout)` chờ bằng `condition_variable`. `close()` cho luồng đọc thoát ngay.
+- **`DecodeWorker`**: sở hữu `MppDecoder` và luồng giải mã. `submit()` copy khung nén vào hàng đợi
+  (vài chục KB, rất nhanh). `onFrame` (RGA, preview) chạy trên luồng giải mã.
+- **Khi hàng đợi đầy:** bỏ khung mới tới, rồi **bỏ tiếp tới khung I kế tiếp**. Các khung P sau
+  tham chiếu tới khung đã bỏ, nên có giải mã cũng ra ảnh vỡ. Kết quả: ảnh khựng chứ không vỡ hình.
+- `main`: thứ tự khai báo trong `Running` là `toYolo, toPreview, preview, worker, src`.
+  Khi hủy: luồng nhận dừng trước → luồng giải mã dừng → rồi mới hủy RGA và cửa sổ.
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | Tapo 2560×1440, bình thường | 15 fps, `q=2–3`, `drop=0`, CPU khoảng 11% của 1 nhân, Ctrl+C thoát sạch |
+  | `CAM_TEST_SLOW_MS=100` (mỗi khung mất khoảng 115 ms) | Luồng nhận **không bị ảnh hưởng**: vẫn `online`, 27 gói/s, `reconnect=0`. Hàng đợi đầy (`q=8`) → bỏ tới khung I → giải mã tiếp. Trung bình khoảng 2,5 fps, ảnh không vỡ |
+
+- **Ghi chú cho bước NPU:** bài thử chậm cho thấy nếu bỏ khung ở **trước** bộ giải mã, mỗi lần đầy là mất
+  cả một GOP (Tapo khoảng 2 s). Vì vậy NPU **không** chạy trên luồng giải mã. Luồng giải mã (nhanh, 15 fps)
+  phải giải mã mọi khung, rồi đưa ảnh 640×640 sang luồng NPU qua một "ô chứa khung mới nhất".
+  NPU chậm thì chỉ bỏ ảnh đã giải mã, không ảnh hưởng tới việc giải mã.
+
 ---
 
 ## Cách thử khi không có camera
@@ -442,9 +484,10 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
       vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
 - [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
-- [ ] Tách giải mã sang luồng riêng (bỏ độ trễ 1 khung, không chặn luồng nhận)
+- [x] Tách giải mã + RGA sang luồng riêng, hàng đợi không chặn luồng nhận
+- [ ] Bỏ độ trễ 1 khung của MPP (put/get bất đồng bộ)
 - [ ] `mpp_decoder` cho MJPEG (camera USB)
-- [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây)
+- [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây), luồng riêng nhận khung mới nhất
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 - [ ] Chạy như service (systemd), đường dẫn config `/etc/cam-manager/`
 
@@ -460,6 +503,7 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 | Callback khung | Chạy trên luồng của source, nên phải xử lý nhanh và chỉ đụng tới biến atomic hoặc biến có khóa |
 | Signal handler | Chỉ bật cờ `std::atomic<bool>`. Không gọi log hay GStreamer trong đó |
 | Lỗi `expected ';'` | Thường do dòng **phía trên** thiếu `;`, ví dụ sau `}` của `struct` |
+| Bỏ khung nén | Bỏ 1 khung P thì phải bỏ tiếp tới khung I. Muốn bỏ khung mà không mất GOP thì bỏ **sau** khi giải mã |
 | Thứ tự hủy thành viên | Ngược với thứ tự khai báo. Thứ được dùng bởi một luồng phải sống lâu hơn luồng đó |
 | Stride | Mỗi dòng ảnh trong bộ nhớ dài `horStride` byte (≥ width). Đọc ảnh phải nhảy theo stride |
 | Phần cứng MPP | Chỉ giải mã H.264/H.265 4:2:0 (8-bit, H.265 có thể 10-bit). Không hỗ trợ 4:4:4/RGB |
