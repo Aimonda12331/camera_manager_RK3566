@@ -1,8 +1,8 @@
 # cam-manager
 
 Chương trình C++ quản lý camera cho hệ thống camera AI trên **Orange Pi 3B (Rockchip RK3566)**.
-Đọc luồng video từ camera IP (RTSP) và camera USB. Mục tiêu tiếp theo là giải mã bằng MPP,
-resize bằng RGA, nhận diện vật thể bằng NPU, rồi phát lại qua RTSP/WebRTC.
+Đọc luồng video từ camera IP (RTSP), giải mã bằng MPP, resize bằng RGA và xem trực tiếp qua X11.
+Mục tiêu tiếp theo là nhận diện vật thể bằng NPU, rồi phát lại qua RTSP/WebRTC.
 
 | | |
 |---|---|
@@ -40,7 +40,20 @@ rga_api version 1.10.6_[3]
 - `dec`: số khung giải mã ra ảnh mỗi giây, đây là **fps thật**.
 - `rga`: thời gian RGA trung bình mỗi khung, tính cả 2 lần resize.
 
-**Chưa làm:** nguồn USB, hiển thị, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
+**Xem trực tiếp:** `CAM_PREVIEW=1` mở cửa sổ 640×360 cho mỗi camera qua X11 (MobaXterm).
+Đã xem được hình Tapo thật trên Windows. Xem mục [Chạy](#3-chạy).
+
+**Đang ở:** xong bước 10 (preview). **Bước tiếp theo:** NPU (YOLOv5s), trước đó cần tách
+giải mã/RGA sang luồng riêng vì NPU mất khoảng 55 ms mỗi khung.
+
+**Chưa làm:** nguồn USB, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
+
+| Bước | Nội dung | Commit |
+|---|---|---|
+| 1–7 | Khung dự án, config YAML, nguồn RTSP tự kết nối lại | `7112419` |
+| 8 | Giải mã phần cứng MPP (`decode/`) | `e0befa3` |
+| 9 | Resize + đổi màu bằng RGA (`image/`) | `c60193f` |
+| 10 | Xem trực tiếp qua X11 (`display/`) | "Thêm xem trực tiếp qua X11" |
 
 ---
 
@@ -48,7 +61,7 @@ rga_api version 1.10.6_[3]
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện "camera", "decode", "image" + chương trình cam_manager
+├── CMakeLists.txt              # thư viện "camera", "decode", "image", "display" + chương trình cam_manager
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -63,17 +76,21 @@ cam-manager/
 ├── include/image/
 │   ├── dma_buffer.hpp          # class DmaBuffer: cấp phát dma-buf từ /dev/dma_heap
 │   └── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
+├── include/display/
+│   └── x11_preview.hpp         # class X11Preview: cửa sổ xem trước qua X11
 ├── src/
-│   ├── main.cpp                # đọc config → camera → giải mã → RGA → in fps mỗi giây
+│   ├── main.cpp                # đọc config → camera → giải mã → RGA → preview → in fps
 │   ├── camera/
 │   │   ├── camera_config.cpp   # đọc + kiểm tra YAML
 │   │   ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
 │   │   └── frame_stats.cpp     # (trống, chưa làm)
 │   ├── decode/
 │   │   └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
-│   └── image/
-│       ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
-│       └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
+│   ├── image/
+│   │   ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
+│   │   └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
+│   └── display/
+│       └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, bỏ khung khi chậm
 ├── tools/
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
 │   └── demo.yaml
@@ -112,6 +129,36 @@ Mặc định build ở chế độ `Release`, có bật `-Wall -Wextra`.
 (`DEFAULT_CONFIG_PATH` = `<thư mục dự án>/config/cameras.yaml`). Vì vậy đứng ở thư mục nào chạy cũng được.
 
 Nhấn **Ctrl+C** để dừng. Mã thoát `0` là bình thường, `1` là config sai hoặc không có camera nào chạy được.
+
+#### Xem trực tiếp qua MobaXterm
+
+Phải chạy trong **phiên SSH của MobaXterm** có bật **X11-Forwarding**. Biểu tượng X server ở góc trên bên phải
+phải đang bật. Terminal của VS Code không có X11.
+
+```bash
+echo $DISPLAY        # phải ra dạng localhost:10.0
+```
+
+```bash
+CAM_PREVIEW=1 ~/cam-manager/build/cam_manager
+```
+
+Mỗi camera mở một cửa sổ 640×360. Đó là ảnh RGA thu nhỏ từ khung MPP giải mã, đúng ảnh chương trình đang xử lý.
+
+| Biến môi trường | Ý nghĩa |
+|---|---|
+| `CAM_PREVIEW=1` | Mở cửa sổ xem trước |
+| `CAM_PREVIEW_SINK="..."` | Thay `ximagesink` bằng sink khác, ví dụ `"jpegenc ! multifilesink location=/tmp/p_%03d.jpg"` để thử khi không có X11 |
+| `CAM_SNAPSHOT_DIR=/tmp` | Lưu khung đầu tiên (ảnh gốc NV12 và 2 ảnh RGA) ra file |
+
+Lưu ý:
+- Không thấy cửa sổ: xem ở **màn hình thứ hai** hoặc phía sau cửa sổ MobaXterm, tìm biểu tượng
+  tên camera (ví dụ `tapo_c222`) trên taskbar của Windows.
+- Qua Tailscale (mạng ngoài), hình chỉ cập nhật khoảng **5 fps** vì băng thông. Camera vẫn chạy 15 fps
+  (`dec=15`), các khung thừa bị bỏ. Trong mạng LAN sẽ mượt hơn.
+- Không có `DISPLAY`, hoặc không mở được X, thì chỉ báo lỗi và **tắt preview**. Camera vẫn chạy tiếp.
+- **Nếu phiên SSH bị đóng hẳn** khi đang xem, Xlib mất kết nối và sẽ thoát cả chương trình.
+  Đây là hành vi mặc định của Xlib, không chặn được. Vì vậy chỉ bật preview khi debug.
 
 ---
 
@@ -321,6 +368,28 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
 
   Thời gian RGA tăng theo kích thước **ảnh nguồn**, vì RGA2 phải đọc hết ảnh gốc.
 
+### Bước 10: Xem trực tiếp qua X11 (module `display/`)
+
+- `X11Preview` dựng pipeline: `appsrc ! queue leaky=downstream ! videoconvert ! ximagesink sync=false handle-events=false`.
+  - `handle-events=false` là bắt buộc với MobaXterm, vì X server của nó không hỗ trợ XInput2.
+  - `appsrc max-buffers=2 leaky-type=downstream` và `queue leaky`: X11 qua SSH chậm thì **bỏ khung cũ**,
+    `push()` không bao giờ chặn luồng camera.
+  - Tên cửa sổ là tên camera, gửi qua tag `title`.
+- Ảnh hiển thị là `toPreview` (BGRX 640×360 từ RGA). Ảnh được copy sang GstBuffer bằng CPU
+  (khoảng 0,9 MB/khung), sau khi `beginCpuAccess()` để đồng bộ cache của dma-buf.
+- Lý do dùng 640×360: X11 qua SSH gửi ảnh **chưa nén**. 640×360×4×15 fps ≈ 14 MB/s, còn 2560×1440 thì không thể.
+- Lỗi hiển thị (không mở được X, đóng cửa sổ) chỉ tắt preview của camera đó, chương trình chạy tiếp.
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | `CAM_PREVIEW_SINK="jpegenc ! multifilesink"` (không cần X) | 163 khung trong khoảng 11 s (đủ 15 fps), ảnh đúng |
+  | MobaXterm thật qua Tailscale (`DISPLAY=localhost:10.0`) | Cửa sổ `tapo_c222` 640×360 hiện trên Windows, đúng hình. Vẽ khoảng 5 fps (23 lần `XPutImage` / 5 s), không lỗi |
+  | `DISPLAY=:99` (không có X) | Báo `Could not initialise X output`, tắt preview, camera vẫn chạy |
+
+- Lần đầu "không thấy hình": cửa sổ có mở nhưng nằm ở màn hình thứ hai / phía sau,
+  hoặc chạy thiếu `CAM_PREVIEW=1`, hoặc chạy trong terminal VS Code (không có `DISPLAY`).
+
 ---
 
 ## Cách thử khi không có camera
@@ -345,8 +414,9 @@ H.265 4:4:4 mà phần cứng MPP không giải mã được.
 Trong config, dùng `url: rtsp://127.0.0.1:8554/test` và `codec: h265`.
 Tắt ffmpeg (Ctrl+C) để thử kết nối lại. Tạm dừng ffmpeg (`kill -STOP <pid>`) để thử watchdog.
 
-### Xem hình camera (qua X11 của MobaXterm)
+### Xem hình camera bằng lệnh GStreamer (không qua cam_manager)
 
+Thường thì dùng `CAM_PREVIEW=1` là đủ. Lệnh dưới đây hữu ích khi muốn xem camera mà không chạy chương trình.
 Phiên SSH của MobaXterm phải bật **X11-Forwarding**. Board cũng cần có `xauth`.
 
 ```bash
@@ -366,14 +436,14 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [x] Tự kết nối lại, watchdog, backoff
 - [x] Commit git lần đầu
 - [x] `mpp_decoder`: giải mã H.265/H.264 bằng phần cứng ra NV12 dma-buf
+- [x] RGA: resize NV12 thành RGB 640×640 letterbox và BGRX 640×360, zero-copy qua dma-buf
+- [x] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm), bật bằng `CAM_PREVIEW=1`
 - [ ] Tạo `config/cameras.example.yaml`
 - [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
       vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
 - [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
 - [ ] Tách giải mã sang luồng riêng (bỏ độ trễ 1 khung, không chặn luồng nhận)
 - [ ] `mpp_decoder` cho MJPEG (camera USB)
-- [x] RGA: resize NV12 thành RGB 640×640 letterbox và BGRX 640×360, zero-copy qua dma-buf
-- [ ] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm)
 - [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây)
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 - [ ] Chạy như service (systemd), đường dẫn config `/etc/cam-manager/`

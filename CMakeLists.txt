@@ -47,9 +47,17 @@ target_include_directories(image PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(image PUBLIC PkgConfig::RGA)
 target_compile_options(image PRIVATE -Wall -Wextra)
 
+# Thư viện hiển thị: cửa sổ xem trước qua X11 (GStreamer appsrc → ximagesink)
+add_library(display STATIC
+    src/display/x11_preview.cpp
+)
+target_include_directories(display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(display PUBLIC PkgConfig::GST)
+target_compile_options(display PRIVATE -Wall -Wextra)
+
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode image)
+target_link_libraries(cam_manager PRIVATE camera decode image display)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)

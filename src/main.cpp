@@ -16,6 +16,7 @@
 #include "camera/log.hpp"
 #include "camera/rtsp_source.hpp"
 #include "decode/mpp_decoder.hpp"
+#include "display/x11_preview.hpp"
 #include "image/rga_resizer.hpp"
 
 namespace {
@@ -41,7 +42,8 @@ struct Running {
     // đã bị hủy → crash.
     std::unique_ptr<decode::MppDecoder> dec;         // chỉ dùng trên luồng của src
     std::unique_ptr<image::RgaResizer> toYolo;       // NV12 → RGB 640x640 letterbox (đầu vào NPU)
-    std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11 sau này)
+    std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11)
+    std::unique_ptr<display::X11Preview> preview;    // cửa sổ X11, chỉ có khi CAM_PREVIEW=1
     std::unique_ptr<camera::RtspSource> src;
 
     std::atomic<uint64_t> frames{0}, keyframes{0}, bytes{0};   // khung nén nhận được
@@ -90,6 +92,17 @@ int main(int argc, char* argv[]) {
     // camera (ảnh giải mã NV12 + ảnh sau RGA) ra file, kiểm tra ảnh có đúng không
     const char* snapshotDir = std::getenv("CAM_SNAPSHOT_DIR");
 
+    // CAM_PREVIEW=1 : mở cửa sổ xem trước cho mỗi camera qua X11 (MobaXterm)
+    // CAM_PREVIEW_SINK : thay ximagesink bằng sink khác (để thử khi không có X11)
+    const char* previewEnv = std::getenv("CAM_PREVIEW");
+    const char* previewSink = std::getenv("CAM_PREVIEW_SINK");
+    bool wantPreview = previewEnv && std::string(previewEnv) == "1";
+    if (wantPreview && !previewSink && !std::getenv("DISPLAY")) {
+        camera::logLine("[preview] chưa có DISPLAY: hãy chạy trong phiên SSH của MobaXterm "
+                        "có bật X11-Forwarding. Bỏ qua preview.", true);
+        wantPreview = false;
+    }
+
     // ---------- 3. Tạo nguồn + bộ giải mã cho từng camera RTSP đang bật ----------
     std::vector<std::unique_ptr<Running>> running;
     for (const auto& c : cams) {
@@ -109,6 +122,15 @@ int main(int argc, char* argv[]) {
         } catch (const std::exception& e) {
             camera::logLine("[" + c.name + "] " + e.what(), true);
             continue;
+        }
+        if (wantPreview) {
+            try {   // preview lỗi thì vẫn chạy camera bình thường
+                r->preview = std::make_unique<display::X11Preview>(
+                    c.name, 640, 360,
+                    previewSink ? std::string(previewSink) : display::X11Preview::defaultSink());
+            } catch (const std::exception& e) {
+                camera::logLine("[" + c.name + "] " + e.what(), true);
+            }
         }
         r->src = std::make_unique<camera::RtspSource>(c);
         Running* p = r.get();   // lambda giữ con trỏ thô; r sống tới cuối main nên an toàn
@@ -142,6 +164,16 @@ int main(int argc, char* argv[]) {
                     double ms = p->toYolo->lastMs() + p->toPreview->lastMs();
                     p->rgaUs += static_cast<uint64_t>(ms * 1000);
                     p->rgaCount++;
+                }
+
+                // Đưa ảnh BGRX 640x360 lên cửa sổ. CPU đọc dma-buf RGA vừa ghi →
+                // phải đồng bộ cache trước (beginCpuAccess) rồi mới copy.
+                if (ok2 && p->preview && p->preview->alive()) {
+                    const image::DmaBuffer& b = p->toPreview->buffer();
+                    const image::ImageView o = p->toPreview->output();
+                    b.beginCpuAccess();
+                    p->preview->push(b.data(), o.wstride * image::bytesPerPixel(o.format));
+                    b.endCpuAccess();
                 }
 
                 if (p->snapshotDone) return;
