@@ -71,6 +71,15 @@ public:
     int padX() const { return padX_; }
     int padY() const { return padY_; }
 
+    // Vùng ảnh nằm trong ảnh đích + kích thước nguồn của lần process() gần nhất.
+    // Đổi tọa độ đích → nguồn: xNguồn = (x - rectX) * srcWidth / rectW (đúng cho cả Stretch và Letterbox)
+    int rectX() const { return rectX_; }
+    int rectY() const { return rectY_; }
+    int rectW() const { return rectW_; }
+    int rectH() const { return rectH_; }
+    int srcWidth() const { return lastSrcW_; }
+    int srcHeight() const { return lastSrcH_; }
+
     double lastMs() const { return lastMs_; }   // thời gian RGA của lần gần nhất
 
     // Ghi ảnh đích ra file thô (bỏ phần đệm stride). Xem bằng ffmpeg -f rawvideo ...

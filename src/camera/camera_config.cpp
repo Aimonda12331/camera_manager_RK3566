@@ -2,12 +2,13 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 #include <set>
 #include <stdexcept>
-#include <cctype>
 
 namespace camera {
 namespace {   // các hàm trợ giúp, chỉ dùng trong file này
@@ -129,7 +130,34 @@ CameraConfig parseCamera(const YAML::Node& n) {
         c.height = optRange(n, "height", 720, 120, 2160);
         c.fps    = optRange(n, "fps", 30, 1, 60);
     }
+    c.model = opt<std::string>(n, "model", "");   // kiểm tra tên có tồn tại ở loadAppConfig
     return c;
+}
+
+// Số thực trong khoảng (ngưỡng conf / nms)
+float optRangeF(const YAML::Node& n, const char* key, float def, float lo, float hi) {
+    float v = opt<float>(n, key, def);
+    if (v < lo || v > hi) {
+        char msg[128];   // %g: in 1.5 thay vì 1.500000
+        std::snprintf(msg, sizeof(msg), "' = %g, phải trong khoảng %g..%g", v, lo, hi);
+        fail(n[key] ? n[key] : n, std::string("'") + key + msg);
+    }
+    return v;
+}
+
+// ---------- Đọc một model ----------
+// Không kiểm tra 'type' ở đây: danh sách loại model nằm ở factory của detect/,
+// thêm model mới không phải sửa file này.
+ModelConfig parseModel(const YAML::Node& n) {
+    if (!n.IsMap()) fail(n, "mỗi model phải là một khối key: value");
+    ModelConfig m;
+    m.name   = need<std::string>(n, "name");
+    m.type   = need<std::string>(n, "type");
+    m.path   = need<std::string>(n, "path");
+    m.labels = opt<std::string>(n, "labels", "");
+    m.conf   = optRangeF(n, "conf", 0.25f, 0.0f, 1.0f);
+    m.nms    = optRangeF(n, "nms", 0.45f, 0.0f, 1.0f);
+    return m;
 }
 
 }  // namespace
@@ -146,7 +174,7 @@ std::string CameraConfig::maskedUrl() const {   // dùng khi in log, không lộ
 
 // ================= Hàm chính =================
 
-std::vector<CameraConfig> loadCameraConfig(const std::string& path) {
+AppConfig loadAppConfig(const std::string& path) {
     YAML::Node root;
     try {
         root = YAML::LoadFile(path);
@@ -157,18 +185,43 @@ std::vector<CameraConfig> loadCameraConfig(const std::string& path) {
                                  std::to_string(e.mark.line + 1) + ": " + e.msg);
     }
 
+    AppConfig app;
+
+    // ---------- Mục 'models' (không bắt buộc) ----------
+    std::map<std::string, int> modelLine;   // tên model → dòng khai báo
+    if (const YAML::Node ml = root["models"]) {
+        if (!ml.IsSequence())
+            throw std::runtime_error(path + ", dòng " + std::to_string(ml.Mark().line + 1) +
+                                     ": 'models' phải là danh sách (mỗi model bắt đầu bằng -)");
+        for (std::size_t i = 0; i < ml.size(); ++i) {
+            ModelConfig m;
+            try {
+                m = parseModel(ml[i]);
+            } catch (const std::runtime_error& e) {
+                throw std::runtime_error(path + ", model #" + std::to_string(i + 1) + ", " + e.what());
+            }
+            if (!modelLine.emplace(m.name, ml[i].Mark().line + 1).second)
+                throw std::runtime_error(path + ": trùng tên model '" + m.name + "'");
+            app.models.push_back(std::move(m));
+        }
+    }
+
+    // ---------- Mục 'cameras' (bắt buộc) ----------
     const YAML::Node list = root["cameras"];
     if (!list)              throw std::runtime_error(path + ": thiếu mục 'cameras'");
-    if (!list.IsSequence()) throw std::runtime_error(path + ": 'cameras' phải là danh sách (mỗi camera bắt đầu bằng -)");
+    if (!list.IsSequence()) throw std::runtime_error(path + ", dòng " + std::to_string(list.Mark().line + 1) +
+                                                     ": 'cameras' phải là danh sách (mỗi camera bắt đầu bằng -)");
     if (list.size() == 0)   throw std::runtime_error(path + ": 'cameras' đang trống");
 
-    std::vector<CameraConfig> out;
     std::set<std::string> names, devices;
 
     for (std::size_t i = 0; i < list.size(); ++i) {
         CameraConfig c;
         try {
             c = parseCamera(list[i]);
+            // camera chọn model phải có trong mục 'models'
+            if (!c.model.empty() && !modelLine.count(c.model))
+                fail(list[i]["model"], "model '" + c.model + "' chưa khai báo trong mục 'models'");
         } catch (const std::runtime_error& e) {
             // thêm tên file + số thứ tự camera cho dễ tìm
             throw std::runtime_error(path + ", camera #" + std::to_string(i + 1) + ", " + e.what());
@@ -180,9 +233,13 @@ std::vector<CameraConfig> loadCameraConfig(const std::string& path) {
         if (c.type == SourceType::Usb && !devices.insert(c.device).second)
             throw std::runtime_error(path + ": hai camera cùng dùng " + c.device);
 
-        out.push_back(std::move(c));
+        app.cameras.push_back(std::move(c));
     }
-    return out;
+    return app;
+}
+
+std::vector<CameraConfig> loadCameraConfig(const std::string& path) {
+    return loadAppConfig(path).cameras;
 }
 
 }  // namespace camera

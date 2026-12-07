@@ -1,15 +1,15 @@
 # cam-manager
 
 Chương trình C++ quản lý camera cho hệ thống camera AI trên **Orange Pi 3B (Rockchip RK3566)**.
-Đọc luồng video từ camera IP (RTSP), giải mã bằng MPP, resize bằng RGA và xem trực tiếp qua X11.
-Mục tiêu tiếp theo là nhận diện vật thể bằng NPU, rồi phát lại qua RTSP/WebRTC.
+Đọc luồng video từ camera IP (RTSP), giải mã bằng MPP, resize bằng RGA, nhận diện vật thể bằng NPU
+(YOLOv5s, dễ thêm model khác) và xem trực tiếp qua X11. Mục tiêu tiếp theo là phát lại qua RTSP/WebRTC.
 
 | | |
 |---|---|
 | Phần cứng | Orange Pi 3B, RK3566 (4× Cortex-A55, NPU 0.8 TOPS), RAM 4 GB |
 | Hệ điều hành | Debian 12 (bookworm), kernel 5.10.160-rockchip-rk356x |
 | Ngôn ngữ | C++17, CMake |
-| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7, Rockchip MPP 1.3.10 và librga 1.10.6 (`~/rockchip/prefix`) |
+| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7, Rockchip MPP 1.3.10, librga 1.10.6 và librknnrt 2.5.0 (`~/rockchip/prefix`) |
 | Camera đã thử | Tapo C222 (RTSP, H.265 2560×1440 @ 15 fps, có luồng audio PCMA), Logitech C310 (USB, MJPEG) |
 
 ---
@@ -17,16 +17,16 @@ Mục tiêu tiếp theo là nhận diện vật thể bằng NPU, rồi phát l�
 ## Trạng thái hiện tại
 
 **Đã xong:** đọc config YAML (có kiểm tra lỗi), nguồn RTSP tự kết nối lại,
-**giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf, và
-**resize + đổi màu bằng RGA** (zero-copy từ fd của MPP):
-- RGB 640×640 letterbox: đầu vào cho YOLO.
-- BGRX 640×360: dùng cho hiển thị.
+**giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf,
+**resize + đổi màu bằng RGA** (zero-copy từ fd của MPP), và **nhận diện vật thể bằng NPU**:
+- Ảnh vào model (YOLOv5s: RGB 640×640 letterbox) → NPU → danh sách vật thể theo tọa độ ảnh gốc.
+- BGRX 640×360 → cửa sổ X11, có vẽ khung các vật thể tìm được.
 
-Mỗi camera chạy **2 luồng**: luồng nhận (RTSP) chỉ chuyển khung nén vào hàng đợi,
-luồng giải mã làm MPP + RGA + preview. Việc xử lý chậm không còn chặn được luồng nhận.
+Mỗi camera chạy **3 luồng**: luồng nhận (RTSP) → luồng giải mã (MPP + RGA + preview) → luồng NPU
+(luôn lấy ảnh mới nhất). Luồng sau chậm không chặn được luồng trước.
 
-Camera Tapo 2560×1440 chạy đủ **15 fps**, RGA mất khoảng 15 ms mỗi khung cho cả hai ảnh,
-cả chương trình dùng khoảng **11–14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
+Camera Tapo 2560×1440 chạy đủ **15 fps**, NPU nhận diện **15 fps** (YOLOv5s khoảng 55 ms/lần),
+cả chương trình dùng khoảng **20% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
 ```
 [mpp] decoder h265 sẵn sàng
@@ -36,21 +36,25 @@ rga_api version 1.10.6_[3]
 [mpp] info change: 2560x1440  stride 2752x1440  buf 6966 KB
 [rga] letterbox 2560x1440 → 640x360 tại (0,140) trong 640x640
 [tapo_c222] khung đầu tiên: 2560x1440 NV12 fd=27  RGA yolo 9.95 ms, preview 7.09 ms
-[tapo_c222] online pkt=27  dec=15 fps  rga=14.3 ms  q=2 drop=0  1141 kbit/s  key=0  reconnect=0
+[tapo_c222] online pkt=27  dec=15 fps  rga=14.5 ms  q=2 drop=0  1277 kbit/s  key=0  reconnect=0
+[tapo_c222]   npu=15 fps  55.8 ms  skip=0  thấy: -
 ```
 
 - `pkt`: số gói nén nhận được mỗi giây. Tapo gửi thêm các gói chỉ chứa SEI, nên con số này lớn hơn fps.
 - `dec`: số khung giải mã ra ảnh mỗi giây, đây là **fps thật**.
-- `rga`: thời gian RGA trung bình mỗi khung, tính cả 2 lần resize.
+- `rga`: thời gian RGA trung bình mỗi khung, tính cả 2 lần resize (preview + ảnh vào model).
 - `q`: số khung nhiều nhất đang chờ trong hàng đợi giải mã trong giây vừa qua. 0–3 là theo kịp, 8 là đầy.
 - `drop`: số khung bị bỏ vì luồng giải mã không theo kịp. Bình thường phải là 0.
+- `npu`: số lần nhận diện mỗi giây, kèm thời gian trung bình mỗi lần (NPU + hậu xử lý).
+- `skip`: số ảnh bị thay bằng ảnh mới hơn trước khi NPU kịp lấy (NPU chậm hơn camera). Không ảnh hưởng giải mã.
+- `thấy`: các vật thể của lần nhận diện gần nhất, `-` là không thấy gì.
 
 **Xem trực tiếp:** `CAM_PREVIEW=1` mở cửa sổ 640×360 cho mỗi camera qua X11 (MobaXterm).
 Đã xem được hình Tapo thật trên Windows. Xem mục [Chạy](#3-chạy).
 
 ### Tiến trình
 
-**Đang ở:** xong bước 11, mọi thay đổi đã commit. Chưa bắt đầu bước 12.
+**Đang ở:** xong bước 12 (nhận diện trên NPU). Bước tiếp theo: 13 (vẽ khung, mã hóa, phát lại).
 
 | Bước | Nội dung | Kết quả | Commit |
 |---|---|---|---|
@@ -59,24 +63,94 @@ rga_api version 1.10.6_[3]
 | 9 | Resize + đổi màu bằng RGA (`image/`) | Ảnh YOLO 640×640 + preview 640×360, khoảng 15 ms/khung | `c60193f` |
 | 10 | Xem trực tiếp qua X11 (`display/`) | Đã xem hình Tapo thật trên Windows (khoảng 5 fps qua Tailscale) | `eec6f6e` |
 | 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
+| 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | chưa commit |
 
 Đường đi của dữ liệu hiện tại (mỗi camera):
 
 ```
- luồng nhận                    luồng giải mã
- ──────────                    ─────────────────────────────────────────────────
- Tapo (RTSP) → GStreamer ──► hàng đợi ──► MPP giải mã ──► RGA ─┬─► RGB 640×640  (để sẵn cho NPU, chưa dùng)
-                             8 khung      NV12 dma-buf         └─► BGRX 640×360 ─► cửa sổ X11
+ luồng nhận                  luồng giải mã                                    luồng NPU
+ ──────────                  ──────────────────────────────────────          ───────────────────────────
+ Tapo (RTSP) → GStreamer ──► hàng đợi ──► MPP giải mã ──► RGA ─┬─► ảnh vào model ──► ô mới nhất ──► Detector
+                             8 khung      NV12 dma-buf         │   (3 buffer quay vòng)            │ (YOLOv5s...)
+                                                               └─► BGRX 640×360 ─► cửa sổ X11 ◄────┘ vẽ khung
 ```
 
 ### Kế hoạch tiếp theo
 
 | Thứ tự | Việc | Ghi chú |
 |---|---|---|
-| **12** | **NPU: YOLOv5s** bằng `librknnrt` 2.5.0 | Luồng thứ 3. Luồng giải mã đưa ảnh 640×640 vào "ô chứa khung mới nhất"; NPU chậm thì chỉ bỏ ảnh đã giải mã, không mất GOP (xem ghi chú cuối bước 11). Đổi tọa độ khung về ảnh gốc bằng `scale()`, `padX()`, `padY()` |
-| 13 | Vẽ khung nhận diện, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx) | Thay cho xem bằng X11 khi chạy thật |
+| **13** | **Vẽ khung + nhãn**, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx) | Thay cho xem bằng X11 khi chạy thật |
 | 14 | Camera USB (C310): `UsbSource` + giải mã MJPEG bằng MPP | Đã tạm để sau |
 | 15 | Việc phụ: `frame_stats`, `config/cameras.example.yaml`, bỏ độ trễ 1 khung của MPP, chạy bằng systemd | |
+
+### Thiết kế nhận diện (module `detect/`, đã làm ở bước 12)
+
+Mục tiêu: chạy YOLOv5s trước, nhưng **chừa chỗ để thêm model khác** (YOLOv8, SSD, model tự huấn luyện...)
+mà không phải sửa `main`, luồng NPU hay phần RGA. Cách thêm model: xem [mục này](#thêm-một-loại-model-mới).
+
+Có sẵn trên board:
+
+| Thứ | Đường dẫn |
+|---|---|
+| Runtime | `librknnrt` 2.5.0 (`~/rockchip/prefix/lib/rknn`), header `rknn_api.h` |
+| YOLOv5s | `/opt/rknn_yolov5_demo/model/RK356X/yolov5s-640-640.rknn` + `coco_80_labels_list.txt` |
+| MobileNet-SSD | `/usr/share/rknn_demo/mobilenet_ssd.rknn` (file cũ 32 MB, có thể là định dạng RKNN đời cũ, chưa thử) |
+
+Chia làm 3 lớp, chỉ lớp giữa phụ thuộc vào loại model:
+
+```
+ ┌───────────────────────────────────────────────────────────────────────────────┐
+ │ DetectWorker (pipeline/)  luồng NPU, lấy khung mới nhất, không biết loại model │
+ └──────────────────────────────────┬────────────────────────────────────────────┘
+                                    │ Detector* (giao diện chung)
+ ┌──────────────────────────────────▼────────────────────────────────────────────┐
+ │ Detector (detect/)   Yolov5Detector │ (sau) Yolov8Detector │ (sau) SsdDetector │
+ │                      mỗi model chỉ viết phần giải output thành danh sách khung │
+ └──────────────────────────────────┬────────────────────────────────────────────┘
+                                    │ dùng chung
+ ┌──────────────────────────────────▼────────────────────────────────────────────┐
+ │ RknnModel (detect/)  bọc librknnrt: nạp file .rknn, hỏi kích thước vào/ra,     │
+ │                      nhận ảnh qua dma-buf fd (zero-copy), chạy, trả output     │
+ │ postprocess          NMS, đổi tọa độ letterbox → ảnh gốc, đọc file nhãn        │
+ └───────────────────────────────────────────────────────────────────────────────┘
+```
+
+Các thành phần:
+
+- **`Detection`**: `{x1, y1, x2, y2, score, classId, label}`, tọa độ **theo ảnh gốc** (2560×1440),
+  model nào cũng trả về cùng dạng này.
+- **`Detector`** (lớp ảo): mọi model đều có
+  - `InputSpec input()`: model cần ảnh vào kích thước nào, định dạng màu nào (RGB/BGR), letterbox hay kéo giãn.
+    `main` tạo `RgaResizer` **theo `InputSpec`** thay vì ghi cứng 640×640, nên model 320×320 hay 416×416 cũng chạy được.
+  - `detect(ảnh, thông tin letterbox) → vector<Detection>`.
+- **`RknnModel`**: code chung cho mọi model `.rknn`. Đọc kích thước vào/ra từ chính file model (`rknn_query`),
+  nên không ghi cứng số liệu nào.
+- **`createDetector(cfg)`** (factory): bảng `"yolov5" → Yolov5Detector`. Thêm model mới chỉ cần:
+  1. Viết 1 file `xxx_detector.cpp` (lớp con của `Detector`, chỉ phần giải output).
+  2. Thêm 1 dòng đăng ký `"xxx"` vào factory.
+  3. Khai báo trong `cameras.yaml`.
+- **`DetectWorker`**: luồng NPU riêng. Luồng giải mã đặt ảnh vào **ô chứa khung mới nhất** (ghi đè ảnh cũ);
+  NPU chậm thì chỉ bỏ ảnh đã giải mã, không mất GOP.
+
+Cấu hình: khai báo model một lần, camera chọn model theo tên. Không có `model` thì camera đó không nhận diện.
+
+```yaml
+models:
+  - name: coco
+    type: yolov5                  # yolov5 | (sau) yolov8 | ssd ...
+    path: /opt/rknn_yolov5_demo/model/RK356X/yolov5s-640-640.rknn
+    labels: /opt/rknn_yolov5_demo/model/coco_80_labels_list.txt
+    conf: 0.25                    # ngưỡng điểm
+    nms: 0.45                     # ngưỡng NMS
+
+cameras:
+  - name: tapo_c222
+    # ... như cũ ...
+    model: coco                   # bỏ trống = không nhận diện
+```
+
+Lưu ý: RK3566 chỉ có **1 nhân NPU**. Nhiều camera dùng chung 1 model thì tạo context bằng
+`rknn_dup_context` (dùng chung trọng số, không nạp lại file). Tổng fps NPU (khoảng 18 fps với YOLOv5s) chia cho các camera.
 
 ---
 
@@ -84,12 +158,12 @@ rga_api version 1.10.6_[3]
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện "camera", "decode", "image", "display", "pipeline" + cam_manager
+├── CMakeLists.txt              # thư viện camera, decode, image, display, detect, pipeline + cam_manager, detect_image
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
 ├── include/camera/
-│   ├── camera_config.hpp       # struct CameraConfig, loadCameraConfig()
+│   ├── camera_config.hpp       # CameraConfig, ModelConfig, AppConfig, loadAppConfig()
 │   ├── encoded_frame.hpp       # struct EncodedFrame (1 khung H.264/H.265 đã nén)
 │   ├── rtsp_source.hpp         # class RtspSource
 │   ├── log.hpp                 # logLine(): in log an toàn khi nhiều luồng
@@ -99,13 +173,18 @@ cam-manager/
 ├── include/image/
 │   ├── dma_buffer.hpp          # class DmaBuffer: cấp phát dma-buf từ /dev/dma_heap
 │   └── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
+├── include/detect/
+│   ├── detector.hpp            # GIAO DIỆN CHUNG: Detector, Detection, InputSpec, createDetector()
+│   ├── rknn_model.hpp          # class RknnModel: bọc librknnrt (dùng chung cho mọi model)
+│   └── postprocess.hpp         # nms(), loadLabels(), clampToImage()
 ├── include/display/
 │   └── x11_preview.hpp         # class X11Preview: cửa sổ xem trước qua X11
 ├── include/pipeline/
 │   ├── bounded_queue.hpp       # BoundedQueue<T>: hàng đợi giới hạn, tryPush không chặn
-│   └── decode_worker.hpp       # class DecodeWorker: hàng đợi + luồng giải mã MPP
+│   ├── decode_worker.hpp       # class DecodeWorker: hàng đợi + luồng giải mã MPP
+│   └── detect_worker.hpp       # class DetectWorker: luồng NPU, 3 buffer, lấy ảnh mới nhất
 ├── src/
-│   ├── main.cpp                # đọc config → camera → giải mã → RGA → preview → in fps
+│   ├── main.cpp                # đọc config → nạp model → mỗi camera 3 luồng → in thống kê
 │   ├── camera/
 │   │   ├── camera_config.cpp   # đọc + kiểm tra YAML
 │   │   ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
@@ -115,11 +194,19 @@ cam-manager/
 │   ├── image/
 │   │   ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
 │   │   └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
+│   ├── detect/
+│   │   ├── rknn_model.cpp      # nạp .rknn, hỏi kích thước vào/ra, input dma-buf zero-copy
+│   │   ├── postprocess.cpp     # NMS, nhãn
+│   │   ├── detector_factory.cpp# BẢNG "loại model" → hàm tạo (thêm model: thêm 1 dòng)
+│   │   ├── detectors.hpp       # khai báo makeYolov5()... (nội bộ)
+│   │   └── yolov5_detector.cpp # YOLOv5: chỉ phần giải output (mẫu để viết model khác)
 │   ├── display/
-│   │   └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, bỏ khung khi chậm
+│   │   └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, vẽ khung, bỏ khung khi chậm
 │   └── pipeline/
-│       └── decode_worker.cpp   # submit() / run(), bỏ khung tới khung I khi đầy
+│       ├── decode_worker.cpp   # submit() / run(), bỏ khung tới khung I khi đầy
+│       └── detect_worker.cpp   # chọn buffer trống, ô mới nhất, luồng NPU
 ├── tools/
+│   ├── detect_image.cpp        # chạy 1 model trên 1 ảnh NV12, in vật thể (kiểm tra model)
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
 │   └── demo.yaml
 └── .vscode/c_cpp_properties.json   # trỏ IntelliSense tới build/compile_commands.json
@@ -194,6 +281,14 @@ Lưu ý:
 ## File cấu hình `config/cameras.yaml`
 
 ```yaml
+models:                           # không bắt buộc
+  - name: coco                    # tên để camera chọn
+    type: yolov5                  # loại model (hiện có: yolov5)
+    path: /opt/rknn_yolov5_demo/model/RK356X/yolov5s-640-640.rknn
+    labels: /opt/rknn_yolov5_demo/model/coco_80_labels_list.txt   # mỗi dòng 1 lớp
+    conf: 0.25                    # ngưỡng điểm 0..1
+    nms: 0.45                     # ngưỡng NMS 0..1
+
 cameras:
   - name: tapo_c222
     type: rtsp                    # rtsp | usb (mặc định rtsp)
@@ -203,6 +298,7 @@ cameras:
     # password_env: CAM1_PASS     # hoặc lấy từ biến môi trường
     codec: h265                   # h264 | h265
     latency_ms: 200               # 0..5000
+    model: coco                   # bỏ trống = không nhận diện
     enabled: true
 
   - name: usb_c310
@@ -227,7 +323,8 @@ Khi chia sẻ, hãy tạo một file mẫu `config/cameras.example.yaml` dùng m
 | Trong khoảng | `fps: 120` → lỗi (1..60) |
 | Trong danh sách cho phép | `type: ip` → lỗi (chỉ nhận rtsp, usb) |
 | Hợp lệ | URL phải bắt đầu bằng `rtsp://` và không chứa `user:pass@` |
-| Không trùng | Hai camera cùng `name`, hoặc hai camera USB cùng `device` |
+| Không trùng | Hai camera cùng `name`, hai model cùng `name`, hoặc hai camera USB cùng `device` |
+| Tham chiếu | `model: coc` mà không có model `coc` trong mục `models` → lỗi |
 
 Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng**, ví dụ:
 
@@ -449,6 +546,60 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   phải giải mã mọi khung, rồi đưa ảnh 640×640 sang luồng NPU qua một "ô chứa khung mới nhất".
   NPU chậm thì chỉ bỏ ảnh đã giải mã, không ảnh hưởng tới việc giải mã.
 
+### Bước 12: Nhận diện vật thể trên NPU (module `detect/`)
+
+- Thiết kế: xem [Thiết kế nhận diện](#thiết-kế-nhận-diện-module-detect-đã-làm-ở-bước-12). Tóm tắt:
+  `main` và luồng NPU chỉ biết giao diện `Detector`; mỗi model chỉ viết phần giải output;
+  phần chung (nạp `.rknn`, chạy NPU, NMS, nhãn) viết một lần.
+- **Config**: thêm mục `models` và trường `model` cho camera. `loadAppConfig()` trả về cả model lẫn camera
+  (`loadCameraConfig()` vẫn giữ). Không kiểm tra `type` trong config: danh sách loại model nằm ở factory,
+  nên thêm model không phải sửa phần đọc config.
+- **`RknnModel`**: nạp file, đọc kích thước vào/ra **từ chính model** (`rknn_query`), nhận ảnh qua
+  `rknn_create_mem_from_fd` (RGA ghi, NPU đọc thẳng, CPU không chạm). `dup()` dùng `rknn_dup_context`
+  để mỗi camera có context riêng mà dùng chung trọng số.
+- **`Yolov5Detector`**: so ngưỡng trên giá trị **int8 thô** trước, chỉ đổi sang float ở các ô có khả năng
+  chứa vật thể. Tọa độ đổi về ảnh gốc qua `InputMapping` (vùng ảnh trong ảnh vào model).
+- **`DetectWorker`** (luồng NPU), **3 buffer quay vòng**: luồng giải mã RGA vào buffer trống rồi đặt vào
+  "ô mới nhất"; luồng NPU lấy ảnh mới nhất. RGA không bao giờ ghi lên ảnh NPU đang đọc, luồng giải mã
+  không bao giờ chờ NPU. NPU chậm thì ảnh cũ bị thay (`skip`), không mất GOP.
+- **Preview**: khung vật thể được vẽ (viền 2 điểm ảnh, mỗi lớp một màu) lên bản copy của ảnh 640×360.
+- **`Running`**: bộ đếm và kết quả khai báo **đầu** struct để sống lâu hơn mọi luồng; thứ tự hủy
+  `src → worker → detector → preview`.
+- Lỗi model (sai `type`, không có file...) chỉ tắt nhận diện của các camera dùng model đó, camera vẫn chạy.
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | Tapo 2560×1440 + YOLOv5s | Giải mã 15 fps, NPU **15 fps**, 55 ms/lần, `skip` gần 0, CPU khoảng 20% của 1 nhân |
+  | `detect_image` với ảnh mẫu `bus.jpg` 640×640 | 4 `person` (0,82; 0,82; 0,79; 0,38) + 1 `bus` (0,71), khớp demo của Rockchip |
+  | Cùng ảnh kéo về 1280×720 | Cùng vật thể, tọa độ giãn đúng ×2 ngang, ×1,125 dọc → đổi tọa độ letterbox đúng |
+  | `type: yolov9` / file model không có | Báo lỗi rõ, camera chạy không nhận diện |
+  | `model: coc` (sai tên) / `conf: 1.5` | Báo lỗi config kèm số dòng, không chạy |
+
+### Thêm một loại model mới
+
+Ví dụ thêm YOLOv8:
+
+1. Tạo `src/detect/yolov8_detector.cpp`: copy `yolov5_detector.cpp`, giữ phần nạp model / NMS / nhãn,
+   chỉ viết lại `input()` (nếu khác) và phần giải output trong `detect()`.
+2. Khai báo `makeYolov8()` trong `src/detect/detectors.hpp`, thêm dòng `{"yolov8", makeYolov8}`
+   vào bảng trong `src/detect/detector_factory.cpp`, thêm file `.cpp` vào thư viện `detect` trong `CMakeLists.txt`.
+3. Khai báo trong `cameras.yaml`:
+   ```yaml
+   models:
+     - name: v8
+       type: yolov8
+       path: /đường/dẫn/yolov8n.rknn
+       labels: /đường/dẫn/labels.txt
+   ```
+4. Kiểm tra trên ảnh trước khi chạy với camera:
+   ```bash
+   ffmpeg -i anh.jpg -vf "pad=ceil(iw/16)*16:ceil(ih/2)*2" -pix_fmt nv12 -f rawvideo /tmp/anh.nv12
+   ./build/detect_image config/cameras.yaml v8 /tmp/anh.nv12 <width> <height>
+   ```
+
+Không phải sửa `main.cpp`, `DetectWorker`, phần RGA hay phần đọc config.
+
 ---
 
 ## Cách thử khi không có camera
@@ -499,10 +650,11 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [x] RGA: resize NV12 thành RGB 640×640 letterbox và BGRX 640×360, zero-copy qua dma-buf
 - [x] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm), bật bằng `CAM_PREVIEW=1`
 - [x] Tách giải mã + RGA sang luồng riêng, hàng đợi không chặn luồng nhận
+- [x] NPU: YOLOv5s bằng `librknnrt` 2.5.0, luồng riêng lấy ảnh mới nhất, thiết kế để thêm model khác
 
 Chưa làm (theo thứ tự nên làm):
 
-- [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây), luồng riêng nhận khung mới nhất
+- [ ] Thêm model thứ 2 (vd YOLOv8) theo mục [Thêm một loại model mới](#thêm-một-loại-model-mới)
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 - [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
       vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
@@ -525,6 +677,8 @@ Chưa làm (theo thứ tự nên làm):
 | Signal handler | Chỉ bật cờ `std::atomic<bool>`. Không gọi log hay GStreamer trong đó |
 | Lỗi `expected ';'` | Thường do dòng **phía trên** thiếu `;`, ví dụ sau `}` của `struct` |
 | Bỏ khung nén | Bỏ 1 khung P thì phải bỏ tiếp tới khung I. Muốn bỏ khung mà không mất GOP thì bỏ **sau** khi giải mã |
+| Buffer dùng chung 2 luồng | Một luồng ghi (RGA), một luồng đọc (NPU) → 3 buffer quay vòng, không bao giờ ghi lên buffer đang đọc |
+| Đăng ký tự động trong thư viện tĩnh | Biến static tự đăng ký có thể bị linker bỏ → dùng bảng viết tay trong factory |
 | Thứ tự hủy thành viên | Ngược với thứ tự khai báo. Thứ được dùng bởi một luồng phải sống lâu hơn luồng đó |
 | Stride | Mỗi dòng ảnh trong bộ nhớ dài `horStride` byte (≥ width). Đọc ảnh phải nhảy theo stride |
 | Phần cứng MPP | Chỉ giải mã H.264/H.265 4:2:0 (8-bit, H.265 có thể 10-bit). Không hỗ trợ 4:4:4/RGB |

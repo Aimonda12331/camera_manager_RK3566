@@ -22,12 +22,20 @@
 #include <gst/gst.h>
 
 #include <cstdint>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace display {
 
 class X11Preview {
 public:
+    // Khung chữ nhật vẽ đè lên ảnh (tọa độ theo ảnh preview), màu BGRX (0x00RRGGBB)
+    struct Box {
+        int x1, y1, x2, y2;
+        uint32_t color;
+    };
+
     // title: tên cửa sổ. width/height: kích thước ảnh BGRX sẽ push.
     // sink: phần cuối pipeline (mặc định ximagesink cho MobaXterm).
     // Ném std::runtime_error nếu không dựng được pipeline.
@@ -43,12 +51,17 @@ public:
 
     bool alive() const { return alive_; }
 
+    // Đặt danh sách khung sẽ vẽ lên các ảnh push() sau đó (vd kết quả nhận diện).
+    // Gọi từ luồng nào cũng được.
+    void setBoxes(std::vector<Box> boxes);
+
     // ximagesink handle-events=false: X server của MobaXterm không hỗ trợ XInput2,
     // để mặc định (true) sẽ bị lỗi BadValue và thoát.
     static std::string defaultSink() { return "ximagesink sync=false handle-events=false"; }
 
 private:
     bool checkBus();   // có lỗi → tắt preview
+    void drawBoxes(uint8_t* bgrx, int strideBytes);   // vẽ boxes_ (viền 2 điểm ảnh)
 
     std::string title_;
     int width_, height_;
@@ -56,6 +69,9 @@ private:
     GstElement* appsrc_ = nullptr;
     bool alive_ = false;
     uint64_t pushed_ = 0;
+
+    std::mutex boxMu_;
+    std::vector<Box> boxes_;
 };
 
 }  // namespace display

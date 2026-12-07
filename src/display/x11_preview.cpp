@@ -9,8 +9,10 @@
 
 #include <gst/app/gstappsrc.h>
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 #include "camera/log.hpp"
 
@@ -84,6 +86,7 @@ bool X11Preview::push(const uint8_t* bgrx, int strideBytes) {
     }
     for (int r = 0; r < height_; ++r)
         std::memcpy(map.data + r * rowBytes, bgrx + static_cast<size_t>(r) * strideBytes, rowBytes);
+    drawBoxes(map.data, static_cast<int>(rowBytes));   // vẽ lên bản copy, ảnh RGA giữ nguyên
     gst_buffer_unmap(buf, &map);
 
     // push_buffer NHẬN quyền sở hữu buf → không unref ở đây
@@ -96,6 +99,32 @@ bool X11Preview::push(const uint8_t* bgrx, int strideBytes) {
     }
     ++pushed_;
     return true;
+}
+
+void X11Preview::setBoxes(std::vector<Box> boxes) {
+    std::lock_guard<std::mutex> lk(boxMu_);
+    boxes_ = std::move(boxes);
+}
+
+void X11Preview::drawBoxes(uint8_t* img, int strideBytes) {
+    std::vector<Box> boxes;
+    {
+        std::lock_guard<std::mutex> lk(boxMu_);
+        boxes = boxes_;
+    }
+    constexpr int kThick = 2;
+    auto px = [&](int x, int y, uint32_t c) {
+        if (x < 0 || y < 0 || x >= width_ || y >= height_) return;
+        std::memcpy(img + static_cast<size_t>(y) * strideBytes + x * 4, &c, 4);
+    };
+    for (const Box& b : boxes) {
+        const int x1 = std::clamp(b.x1, 0, width_ - 1), x2 = std::clamp(b.x2, 0, width_ - 1);
+        const int y1 = std::clamp(b.y1, 0, height_ - 1), y2 = std::clamp(b.y2, 0, height_ - 1);
+        for (int t = 0; t < kThick; ++t) {
+            for (int x = x1; x <= x2; ++x) { px(x, y1 + t, b.color); px(x, y2 - t, b.color); }
+            for (int y = y1; y <= y2; ++y) { px(x1 + t, y, b.color); px(x2 - t, y, b.color); }
+        }
+    }
 }
 
 // Lỗi trên bus (đóng cửa sổ, mất X server...) → tắt preview, chương trình chạy tiếp

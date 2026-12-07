@@ -1,0 +1,67 @@
+// =============================================================================
+// postprocess.cpp - Nhãn, NMS, kẹp khung (dùng chung cho mọi model)
+// =============================================================================
+
+#include "detect/postprocess.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <stdexcept>
+
+namespace detect {
+
+std::vector<std::string> loadLabels(const std::string& path) {
+    std::vector<std::string> out;
+    if (path.empty()) return out;
+    std::ifstream f(path);
+    if (!f) throw std::runtime_error("không mở được file nhãn: " + path);
+    std::string line;
+    while (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        out.push_back(line);
+    }
+    return out;
+}
+
+namespace {
+
+float iou(const Detection& a, const Detection& b) {
+    float iw = std::max(0.f, std::min(a.x2, b.x2) - std::max(a.x1, b.x1));
+    float ih = std::max(0.f, std::min(a.y2, b.y2) - std::max(a.y1, b.y1));
+    float inter = iw * ih;
+    float uni = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - inter;
+    return uni > 0 ? inter / uni : 0.f;
+}
+
+}  // namespace
+
+std::vector<Detection> nms(std::vector<Detection> dets, float iouThreshold) {
+    std::sort(dets.begin(), dets.end(),
+              [](const Detection& a, const Detection& b) { return a.score > b.score; });
+    std::vector<Detection> keep;
+    std::vector<bool> dead(dets.size(), false);
+    for (size_t i = 0; i < dets.size(); ++i) {
+        if (dead[i]) continue;
+        keep.push_back(dets[i]);
+        for (size_t j = i + 1; j < dets.size(); ++j) {
+            if (!dead[j] && dets[j].classId == dets[i].classId && iou(dets[i], dets[j]) > iouThreshold)
+                dead[j] = true;
+        }
+    }
+    return keep;
+}
+
+void clampToImage(Detection& d, int w, int h) {
+    d.x1 = std::clamp(d.x1, 0.f, static_cast<float>(w));
+    d.x2 = std::clamp(d.x2, 0.f, static_cast<float>(w));
+    d.y1 = std::clamp(d.y1, 0.f, static_cast<float>(h));
+    d.y2 = std::clamp(d.y2, 0.f, static_cast<float>(h));
+}
+
+void applyLabels(std::vector<Detection>& dets, const std::vector<std::string>& labels) {
+    for (auto& d : dets) {
+        if (d.classId >= 0 && d.classId < static_cast<int>(labels.size())) d.label = labels[d.classId];
+    }
+}
+
+}  // namespace detect

@@ -20,6 +20,10 @@ set(ENV{PKG_CONFIG_PATH} "${RK_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 pkg_check_modules(MPP REQUIRED IMPORTED_TARGET rockchip_mpp)
 pkg_check_modules(RGA REQUIRED IMPORTED_TARGET librga)
 
+# RKNN runtime (NPU) không có file .pc → tìm thẳng thư viện + header trong RK_PREFIX
+find_library(RKNN_LIB rknnrt PATHS ${RK_PREFIX}/lib/rknn ${RK_PREFIX}/lib NO_DEFAULT_PATH REQUIRED)
+find_path(RKNN_INCLUDE rknn_api.h PATHS ${RK_PREFIX}/include NO_DEFAULT_PATH REQUIRED)
+
 # Thư viện module camera
 add_library(camera STATIC
     src/camera/camera_config.cpp
@@ -55,20 +59,36 @@ target_include_directories(display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(display PUBLIC PkgConfig::GST)
 target_compile_options(display PRIVATE -Wall -Wextra)
 
+# Thư viện nhận diện: Detector (giao diện chung) + RknnModel (NPU) + từng loại model
+add_library(detect STATIC
+    src/detect/rknn_model.cpp
+    src/detect/postprocess.cpp
+    src/detect/detector_factory.cpp
+    src/detect/yolov5_detector.cpp
+)
+target_include_directories(detect PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${RKNN_INCLUDE})
+target_link_libraries(detect PUBLIC camera image ${RKNN_LIB})
+target_compile_options(detect PRIVATE -Wall -Wextra)
+
 # Thư viện ghép các bước: hàng đợi + luồng giải mã riêng cho mỗi camera
 add_library(pipeline STATIC
     src/pipeline/decode_worker.cpp
+    src/pipeline/detect_worker.cpp
 )
 target_include_directories(pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(pipeline PUBLIC camera decode Threads::Threads)
+target_link_libraries(pipeline PUBLIC camera decode image detect Threads::Threads)
 target_compile_options(pipeline PRIVATE -Wall -Wextra)
 
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode image display pipeline)
+target_link_libraries(cam_manager PRIVATE camera decode image display detect pipeline)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)
 
 # add_executable(fail_test tools/fail_test.cpp)
 # target_link_libraries(fail_test PRIVATE yaml-cpp)
+# Công cụ: chạy 1 model trên 1 ảnh NV12 (kiểm tra model không cần camera)
+add_executable(detect_image tools/detect_image.cpp)
+target_link_libraries(detect_image PRIVATE camera image detect)
+target_compile_options(detect_image PRIVATE -Wall -Wextra)
