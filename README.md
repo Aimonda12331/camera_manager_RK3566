@@ -63,7 +63,7 @@ rga_api version 1.10.6_[3]
 | 9 | Resize + đổi màu bằng RGA (`image/`) | Ảnh YOLO 640×640 + preview 640×360, khoảng 15 ms/khung | `c60193f` |
 | 10 | Xem trực tiếp qua X11 (`display/`) | Đã xem hình Tapo thật trên Windows (khoảng 5 fps qua Tailscale) | `eec6f6e` |
 | 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
-| 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | chưa commit |
+| 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | `831d4b2` |
 
 Đường đi của dữ liệu hiện tại (mỗi camera):
 
