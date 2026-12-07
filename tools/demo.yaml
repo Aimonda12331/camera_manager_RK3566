@@ -1,0 +1,5 @@
+app:                    # dòng 1
+  log_level: info       # dòng 2
+cameras:                # dòng 3
+  - name: test          # dòng 4
+    fps: abc            # dòng 5

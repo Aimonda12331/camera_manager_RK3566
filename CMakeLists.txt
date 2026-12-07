@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.16)
+project(cam_manager LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0)
+find_package(yaml-cpp REQUIRED)
+find_package(Threads REQUIRED)
+
+# Thư viện module camera
+add_library(camera STATIC
+    src/camera/camera_config.cpp
+    src/camera/rtsp_source.cpp
+    src/camera/frame_stats.cpp
+)
+target_include_directories(camera PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(camera PUBLIC PkgConfig::GST yaml-cpp Threads::Threads)
+target_compile_options(camera PRIVATE -Wall -Wextra)
+
+# Chương trình chính
+add_executable(cam_manager src/main.cpp)
+target_link_libraries(cam_manager PRIVATE camera)
+target_compile_definitions(cam_manager PRIVATE
+    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
+target_compile_options(cam_manager PRIVATE -Wall -Wextra)
+
+# add_executable(fail_test tools/fail_test.cpp)
+# target_link_libraries(fail_test PRIVATE yaml-cpp)
