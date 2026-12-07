@@ -13,6 +13,12 @@ pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0)
 find_package(yaml-cpp REQUIRED)
 find_package(Threads REQUIRED)
 
+# MPP được build và cài ở ~/rockchip/prefix (không nằm trong thư mục hệ thống)
+# → chỉ cho pkg-config biết chỗ tìm rockchip_mpp.pc
+set(RK_PREFIX "$ENV{HOME}/rockchip/prefix" CACHE PATH "Thư mục cài MPP / RGA / RKNN")
+set(ENV{PKG_CONFIG_PATH} "${RK_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+pkg_check_modules(MPP REQUIRED IMPORTED_TARGET rockchip_mpp)
+
 # Thư viện module camera
 add_library(camera STATIC
     src/camera/camera_config.cpp
@@ -23,9 +29,17 @@ target_include_directories(camera PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(camera PUBLIC PkgConfig::GST yaml-cpp Threads::Threads)
 target_compile_options(camera PRIVATE -Wall -Wextra)
 
+# Thư viện giải mã phần cứng (MPP), không phụ thuộc GStreamer
+add_library(decode STATIC
+    src/decode/mpp_decoder.cpp
+)
+target_include_directories(decode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(decode PUBLIC PkgConfig::MPP Threads::Threads)
+target_compile_options(decode PRIVATE -Wall -Wextra)
+
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera)
+target_link_libraries(cam_manager PRIVATE camera decode)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)

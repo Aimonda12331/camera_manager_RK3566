@@ -9,26 +9,34 @@ resize bằng RGA, nhận diện vật thể bằng NPU, rồi phát lại qua R
 | Phần cứng | Orange Pi 3B, RK3566 (4× Cortex-A55, NPU 0.8 TOPS), RAM 4 GB |
 | Hệ điều hành | Debian 12 (bookworm), kernel 5.10.160-rockchip-rk356x |
 | Ngôn ngữ | C++17, CMake |
-| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7 |
-| Camera đã thử | Tapo C222 (RTSP, H.265 2560×1440, có luồng audio PCMA), Logitech C310 (USB, MJPEG) |
+| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7, Rockchip MPP 1.3.10 (`~/rockchip/prefix`) |
+| Camera đã thử | Tapo C222 (RTSP, H.265 2560×1440 @ 15 fps, có luồng audio PCMA), Logitech C310 (USB, MJPEG) |
 
 ---
 
 ## Trạng thái hiện tại
 
-**Đã xong:** đọc config YAML (có kiểm tra lỗi), và nguồn RTSP tự kết nối lại.
-Camera Tapo chạy ổn định khoảng **23–28 fps, 1.3–2.8 Mbit/s**, nhấn Ctrl+C thì thoát sạch.
+**Đã xong:** đọc config YAML (có kiểm tra lỗi), nguồn RTSP tự kết nối lại, và
+**giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf.
+Camera Tapo 2560×1440 giải mã đủ **15 fps** (đúng fps của camera), cả chương trình
+dùng khoảng **14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
 ```
+[mpp] decoder h265 sẵn sàng
 [tapo_c222] kết nối rtsp://admin:***@192.168.1.100:554/stream1
 [tapo_c222] đã nối pad video/H265
 [tapo_c222] đã nhận khung đầu tiên
+[mpp] info change: 2560x1440  stride 2752x1440  buf 6966 KB
 [tapo_c222] bỏ qua pad audio/PCMA
-[tapo_c222] online 26 fps  1441 kbit/s  key=0  reconnect=0
-[tapo_c222] online 27 fps  2833 kbit/s  key=1  reconnect=0
+[tapo_c222] khung giải mã đầu tiên: 2560x1440 NV12, dma-buf fd=24
+[tapo_c222] online pkt=27  dec=15 fps  1262 kbit/s  key=0  reconnect=0
+[tapo_c222] online pkt=27  dec=15 fps  2389 kbit/s  key=1  reconnect=0
 ```
 
-**Chưa làm:** nguồn USB, giải mã MPP, RGA, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
+- `pkt`: số gói nén nhận được mỗi giây. Tapo gửi thêm các gói chỉ chứa SEI, nên con số này lớn hơn fps.
+- `dec`: số khung giải mã ra ảnh mỗi giây, đây là **fps thật**.
+
+**Chưa làm:** nguồn USB, RGA, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
 
 ---
 
@@ -36,7 +44,7 @@ Camera Tapo chạy ổn định khoảng **23–28 fps, 1.3–2.8 Mbit/s**, nh�
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện "camera" + chương trình cam_manager
+├── CMakeLists.txt              # thư viện "camera", "decode" + chương trình cam_manager
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -46,12 +54,16 @@ cam-manager/
 │   ├── rtsp_source.hpp         # class RtspSource
 │   ├── log.hpp                 # logLine(): in log an toàn khi nhiều luồng
 │   └── frame_stats.hpp         # (trống, chưa làm)
+├── include/decode/
+│   └── mpp_decoder.hpp         # class MppDecoder, struct DecodedFrame (NV12), writeNv12()
 ├── src/
-│   ├── main.cpp                # đọc config → chạy các camera → in fps mỗi giây
-│   └── camera/
-│       ├── camera_config.cpp   # đọc + kiểm tra YAML
-│       ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
-│       └── frame_stats.cpp     # (trống, chưa làm)
+│   ├── main.cpp                # đọc config → chạy camera + giải mã → in fps mỗi giây
+│   ├── camera/
+│   │   ├── camera_config.cpp   # đọc + kiểm tra YAML
+│   │   ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
+│   │   └── frame_stats.cpp     # (trống, chưa làm)
+│   └── decode/
+│       └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
 ├── tools/
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
 │   └── demo.yaml
@@ -229,7 +241,44 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   | Nguồn phát tắt hẳn | EOS → thử lại 1, 2, 4, 8 s → nguồn phát chạy lại thì tự nối lại |
   | Nguồn im lặng, không báo lỗi | Watchdog phát hiện sau 5 s → kết nối lại |
   | Ctrl+C khi đang chờ | Thoát sau 0,24 s |
-  | Tapo thật | 23–28 fps, thoát sạch |
+  | Tapo thật | 23–28 gói/s (fps thật là 15, xem bước 8), thoát sạch |
+
+### Bước 8: Giải mã phần cứng bằng MPP (module `decode/`)
+
+- Module riêng `decode/` (thư viện `decode`) chỉ phụ thuộc MPP, **không phụ thuộc GStreamer hay `camera/`**.
+  Đầu vào là con trỏ dữ liệu nén, nên dùng được cho mọi nguồn.
+- CMake tìm MPP qua `pkg-config` trong `~/rockchip/prefix`. Có thể đổi chỗ bằng `-DRK_PREFIX=...`.
+  Đường dẫn thư viện được ghi vào RPATH, nên chạy **không cần** `source ~/rockchip/env.sh`.
+- Trình tự MPP:
+  ```
+  mpp_create → SPLIT_MODE=0 (đầu vào đã là từng khung) → mpp_init(DEC, HEVC/AVC)
+  mỗi khung: decode_put_packet → decode_get_frame
+     ├─ info change (lần đầu / đổi độ phân giải): tạo buffer group DRM, giới hạn 24 buffer,
+     │                                            gửi INFO_CHANGE_READY
+     ├─ khung lỗi / discard: bỏ qua, đếm errors()
+     └─ khung tốt: DecodedFrame {width, height, horStride, verStride, fd (dma-buf), ptr, ptsNs}
+  ```
+- `DecodedFrame` **chỉ hợp lệ trong callback**. Sau đó buffer quay về pool của MPP.
+  `fd` là dma-buf, sẽ đưa thẳng cho RGA mà không copy qua CPU.
+- Tapo 2560×1440 có `horStride = 2752` (căn lề cho phần cứng), nên khi đọc ảnh phải nhảy theo stride, không theo width.
+- **Bỏ gói không có ảnh:** Tapo gửi khoảng 12 gói/s chỉ chứa SEI. Đưa các gói này vào MPP sẽ làm nó in
+  `h265d_decode_nal_sei ret -1004` liên tục. `hasVclNal()` quét loại NAL và bỏ qua gói không có slice.
+- `put_packet` chờ tối đa 50 ms. Lỗi chỉ báo một lần cho mỗi đợt kẹt.
+- Độ trễ hiện tại: put/get bất đồng bộ, nên ảnh thường ra trễ 1 khung. Sẽ tách sang luồng riêng khi ghép RGA/NPU.
+- `main`: trong `Running`, `dec` khai báo **trước** `src`. Thành viên bị hủy theo thứ tự ngược,
+  nên luồng của `src` dừng trước rồi mới hủy decoder.
+- Lưu 1 khung để kiểm tra:
+  ```bash
+  CAM_SNAPSHOT_DIR=/tmp ./build/cam_manager
+  ffmpeg -f rawvideo -pix_fmt nv12 -s 2560x1440 -i /tmp/tapo_c222_2560x1440.nv12 -vf scale=960:-1 /tmp/tapo.png
+  ```
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | Tapo 2560×1440 H.265 | 15 fps, ảnh đúng màu, khoảng 14% của 1 nhân CPU, không còn log lỗi SEI |
+  | Mất kết nối, nguồn quay lại với độ phân giải khác (640×360 → 1280×720) | Info change xử lý đúng, giải mã tiếp |
+  | Luồng H.265 RGB/4:4:4 (profile Rext) | Phần cứng RK3566 **không hỗ trợ**. Chính `mpi_dec_test` của Rockchip cũng treo. Decoder báo lỗi một lần, không làm chậm nguồn |
 
 ---
 
@@ -246,8 +295,11 @@ cd ~/rockchip/mediamtx && ./mediamtx mediamtx.yml
 Terminal 2:
 
 ```bash
-ffmpeg -re -f lavfi -i testsrc=size=640x360:rate=15 -c:v libx265 -preset ultrafast -tune zerolatency -x265-params keyint=30 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/test
+ffmpeg -re -f lavfi -i testsrc=size=640x360:rate=15 -pix_fmt yuv420p -c:v libx265 -preset ultrafast -tune zerolatency -x265-params keyint=30 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/test
 ```
+
+**Bắt buộc có `-pix_fmt yuv420p`.** `testsrc` tạo ảnh RGB. Nếu thiếu tùy chọn này, x265 sẽ mã hóa ra
+H.265 4:4:4 mà phần cứng MPP không giải mã được.
 
 Trong config, dùng `url: rtsp://127.0.0.1:8554/test` và `codec: h265`.
 Tắt ffmpeg (Ctrl+C) để thử kết nối lại. Tạm dừng ffmpeg (`kill -STOP <pid>`) để thử watchdog.
@@ -271,11 +323,14 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [x] Đọc và kiểm tra config YAML
 - [x] `RtspSource`: nhận khung H.264/H.265 qua appsink, dựng bằng GStreamer API
 - [x] Tự kết nối lại, watchdog, backoff
-- [ ] Commit git lần đầu và tạo `config/cameras.example.yaml`
+- [x] Commit git lần đầu
+- [x] `mpp_decoder`: giải mã H.265/H.264 bằng phần cứng ra NV12 dma-buf
+- [ ] Tạo `config/cameras.example.yaml`
 - [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
       vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
 - [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
-- [ ] `mpp_decoder`: giải mã H.265/H.264 bằng phần cứng (`librockchip_mpp`, đã có trong `~/rockchip/prefix`)
+- [ ] Tách giải mã sang luồng riêng (bỏ độ trễ 1 khung, không chặn luồng nhận)
+- [ ] `mpp_decoder` cho MJPEG (camera USB)
 - [ ] RGA: resize NV12 thành RGB 640×640, dùng chung DMA buffer, không copy qua CPU
 - [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây)
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
@@ -293,3 +348,6 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 | Callback khung | Chạy trên luồng của source, nên phải xử lý nhanh và chỉ đụng tới biến atomic hoặc biến có khóa |
 | Signal handler | Chỉ bật cờ `std::atomic<bool>`. Không gọi log hay GStreamer trong đó |
 | Lỗi `expected ';'` | Thường do dòng **phía trên** thiếu `;`, ví dụ sau `}` của `struct` |
+| Thứ tự hủy thành viên | Ngược với thứ tự khai báo. Thứ được dùng bởi một luồng phải sống lâu hơn luồng đó |
+| Stride | Mỗi dòng ảnh trong bộ nhớ dài `horStride` byte (≥ width). Đọc ảnh phải nhảy theo stride |
+| Phần cứng MPP | Chỉ giải mã H.264/H.265 4:2:0 (8-bit, H.265 có thể 10-bit). Không hỗ trợ 4:4:4/RGB |
