@@ -4,6 +4,7 @@
 // postprocess.hpp - Các bước sau model dùng chung cho mọi Detector
 // =============================================================================
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,9 @@ std::vector<Detection> nms(std::vector<Detection> dets, float iouThreshold);
 
 // Kẹp khung vào trong ảnh gốc (w x h)
 void clampToImage(Detection& d, int w, int h);
+
+// Màu cố định cho mỗi lớp (0xRRGGBB), dùng chung cho preview và video phát lại
+uint32_t classColor(int classId);
 
 // Gắn tên lớp từ labels (giữ rỗng nếu classId ngoài danh sách)
 void applyLabels(std::vector<Detection>& dets, const std::vector<std::string>& labels);

@@ -58,6 +58,12 @@ void clampToImage(Detection& d, int w, int h) {
     d.y2 = std::clamp(d.y2, 0.f, static_cast<float>(h));
 }
 
+uint32_t classColor(int classId) {
+    static const uint32_t kColors[] = {0xFF3838, 0x00C2FF, 0x31FF6E, 0xFFB21D, 0xCB38FF,
+                                       0xFF37C7, 0x48F90A, 0xFFFF00, 0x00FFFF, 0xFF8000};
+    return kColors[(classId < 0 ? 0 : classId) % (sizeof(kColors) / sizeof(kColors[0]))];
+}
+
 void applyLabels(std::vector<Detection>& dets, const std::vector<std::string>& labels) {
     for (auto& d : dets) {
         if (d.classId >= 0 && d.classId < static_cast<int>(labels.size())) d.label = labels[d.classId];

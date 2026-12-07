@@ -2,7 +2,7 @@
 
 Chương trình C++ quản lý camera cho hệ thống camera AI trên **Orange Pi 3B (Rockchip RK3566)**.
 Đọc luồng video từ camera IP (RTSP), giải mã bằng MPP, resize bằng RGA, nhận diện vật thể bằng NPU
-(YOLOv5s, dễ thêm model khác) và xem trực tiếp qua X11. Mục tiêu tiếp theo là phát lại qua RTSP/WebRTC.
+(YOLOv5s, dễ thêm model khác), vẽ khung + nhãn, mã hóa H.264 bằng MPP và phát lại qua RTSP/WebRTC (mediamtx).
 
 | | |
 |---|---|
@@ -20,13 +20,14 @@ Chương trình C++ quản lý camera cho hệ thống camera AI trên **Orange 
 **giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf,
 **resize + đổi màu bằng RGA** (zero-copy từ fd của MPP), và **nhận diện vật thể bằng NPU**:
 - Ảnh vào model (YOLOv5s: RGB 640×640 letterbox) → NPU → danh sách vật thể theo tọa độ ảnh gốc.
-- BGRX 640×360 → cửa sổ X11, có vẽ khung các vật thể tìm được.
+- BGRX 640×360 → cửa sổ X11 (debug), có vẽ khung các vật thể tìm được.
+- **Phát lại**: NV12 1280×720 → vẽ khung + nhãn → H.264 (MPP) → mediamtx → xem bằng VLC hoặc trình duyệt, **đủ 15 fps**.
 
-Mỗi camera chạy **3 luồng**: luồng nhận (RTSP) → luồng giải mã (MPP + RGA + preview) → luồng NPU
-(luôn lấy ảnh mới nhất). Luồng sau chậm không chặn được luồng trước.
+Mỗi camera chạy 3 luồng xử lý: luồng nhận (RTSP) → luồng giải mã (MPP + RGA + preview + mã hóa)
+→ luồng NPU (luôn lấy ảnh mới nhất), và thêm 1 luồng gửi RTSP. Luồng sau chậm không chặn được luồng trước.
 
-Camera Tapo 2560×1440 chạy đủ **15 fps**, NPU nhận diện **15 fps** (YOLOv5s khoảng 55 ms/lần),
-cả chương trình dùng khoảng **20% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
+Camera Tapo 2560×1440 chạy đủ **15 fps**, NPU nhận diện **15 fps** (YOLOv5s khoảng 55 ms/lần), phát lại
+**15 fps** 1280×720 khoảng 2 Mbit/s. Cả chương trình dùng khoảng **25% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
 ```
 [mpp] decoder h265 sẵn sàng
@@ -37,7 +38,8 @@ rga_api version 1.10.6_[3]
 [rga] letterbox 2560x1440 → 640x360 tại (0,140) trong 640x640
 [tapo_c222] khung đầu tiên: 2560x1440 NV12 fd=27  RGA yolo 9.95 ms, preview 7.09 ms
 [tapo_c222] online pkt=27  dec=15 fps  rga=14.5 ms  q=2 drop=0  1277 kbit/s  key=0  reconnect=0
-[tapo_c222]   npu=15 fps  55.8 ms  skip=0  thấy: -
+[tapo_c222]   npu=15 fps  58.8 ms  skip=0  thấy: chair:1 laptop:1 tv:1
+[tapo_c222]   out=15 fps  14.2 ms  2158 kbit/s  đang phát rtsp://127.0.0.1:8554/tapo_c222
 ```
 
 - `pkt`: số gói nén nhận được mỗi giây. Tapo gửi thêm các gói chỉ chứa SEI, nên con số này lớn hơn fps.
@@ -48,13 +50,14 @@ rga_api version 1.10.6_[3]
 - `npu`: số lần nhận diện mỗi giây, kèm thời gian trung bình mỗi lần (NPU + hậu xử lý).
 - `skip`: số ảnh bị thay bằng ảnh mới hơn trước khi NPU kịp lấy (NPU chậm hơn camera). Không ảnh hưởng giải mã.
 - `thấy`: các vật thể của lần nhận diện gần nhất, `-` là không thấy gì.
+- `out`: số khung phát lại mỗi giây, thời gian mỗi khung (RGA + vẽ + mã hóa), bitrate thật, trạng thái kết nối server.
 
 **Xem trực tiếp:** `CAM_PREVIEW=1` mở cửa sổ 640×360 cho mỗi camera qua X11 (MobaXterm).
 Đã xem được hình Tapo thật trên Windows. Xem mục [Chạy](#3-chạy).
 
 ### Tiến trình
 
-**Đang ở:** xong bước 12 (nhận diện trên NPU). Bước tiếp theo: 13 (vẽ khung, mã hóa, phát lại).
+**Đang ở:** xong bước 13 (vẽ khung, mã hóa H.264, phát RTSP/WebRTC). Bước tiếp theo: 14 (camera USB).
 
 | Bước | Nội dung | Kết quả | Commit |
 |---|---|---|---|
@@ -64,6 +67,7 @@ rga_api version 1.10.6_[3]
 | 10 | Xem trực tiếp qua X11 (`display/`) | Đã xem hình Tapo thật trên Windows (khoảng 5 fps qua Tailscale) | `eec6f6e` |
 | 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
 | 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | `831d4b2` |
+| 13 | Vẽ khung + nhãn, mã hóa H.264 (MPP), phát qua mediamtx (`encode/`) | Phát 1280×720 đủ 15 fps, ~2 Mbit/s, tự nối lại khi server tắt/bật | chưa commit |
 
 Đường đi của dữ liệu hiện tại (mỗi camera):
 
@@ -72,16 +76,18 @@ rga_api version 1.10.6_[3]
  ──────────                  ──────────────────────────────────────          ───────────────────────────
  Tapo (RTSP) → GStreamer ──► hàng đợi ──► MPP giải mã ──► RGA ─┬─► ảnh vào model ──► ô mới nhất ──► Detector
                              8 khung      NV12 dma-buf         │   (3 buffer quay vòng)            │ (YOLOv5s...)
-                                                               └─► BGRX 640×360 ─► cửa sổ X11 ◄────┘ vẽ khung
+                                                               ├─► BGRX 640×360 ─► cửa sổ X11 ◄────┤ khung
+                                                               │                                    │
+                                                               └─► NV12 1280×720 ─► vẽ khung+nhãn ◄─┘
+                                                                     ─► MPP H.264 ─► luồng gửi ─► mediamtx ─► VLC / trình duyệt
 ```
 
 ### Kế hoạch tiếp theo
 
 | Thứ tự | Việc | Ghi chú |
 |---|---|---|
-| **13** | **Vẽ khung + nhãn**, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx) | Thay cho xem bằng X11 khi chạy thật |
-| 14 | Camera USB (C310): `UsbSource` + giải mã MJPEG bằng MPP | Đã tạm để sau |
-| 15 | Việc phụ: `frame_stats`, `config/cameras.example.yaml`, bỏ độ trễ 1 khung của MPP, chạy bằng systemd | |
+| **14** | **Camera USB (C310)**: `UsbSource` + giải mã MJPEG bằng MPP | Đã tạm để sau |
+| 15 | Việc phụ: `frame_stats`, `config/cameras.example.yaml`, bỏ độ trễ 1 khung của MPP, chạy cam_manager + mediamtx bằng systemd | |
 
 ### Thiết kế nhận diện (module `detect/`, đã làm ở bước 12)
 
@@ -158,7 +164,7 @@ Lưu ý: RK3566 chỉ có **1 nhân NPU**. Nhiều camera dùng chung 1 model th
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện camera, decode, image, display, detect, pipeline + cam_manager, detect_image
+├── CMakeLists.txt              # thư viện camera, decode, image, display, encode, detect, pipeline + cam_manager, detect_image
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -172,7 +178,11 @@ cam-manager/
 │   └── mpp_decoder.hpp         # class MppDecoder, struct DecodedFrame (NV12), writeNv12()
 ├── include/image/
 │   ├── dma_buffer.hpp          # class DmaBuffer: cấp phát dma-buf từ /dev/dma_heap
-│   └── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
+│   ├── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
+│   └── nv12_painter.hpp        # class Nv12Painter: vẽ khung, nền, chữ 5x7 lên NV12
+├── include/encode/
+│   ├── mpp_encoder.hpp         # class MppEncoder: H.264 bằng MPP, nhận dma-buf fd
+│   └── rtsp_publisher.hpp      # class RtspPublisher: luồng riêng đẩy lên mediamtx, tự nối lại
 ├── include/detect/
 │   ├── detector.hpp            # GIAO DIỆN CHUNG: Detector, Detection, InputSpec, createDetector()
 │   ├── rknn_model.hpp          # class RknnModel: bọc librknnrt (dùng chung cho mọi model)
@@ -182,7 +192,8 @@ cam-manager/
 ├── include/pipeline/
 │   ├── bounded_queue.hpp       # BoundedQueue<T>: hàng đợi giới hạn, tryPush không chặn
 │   ├── decode_worker.hpp       # class DecodeWorker: hàng đợi + luồng giải mã MPP
-│   └── detect_worker.hpp       # class DetectWorker: luồng NPU, 3 buffer, lấy ảnh mới nhất
+│   ├── detect_worker.hpp       # class DetectWorker: luồng NPU, 3 buffer, lấy ảnh mới nhất
+│   └── stream_output.hpp       # class StreamOutput: RGA → vẽ → mã hóa → phát
 ├── src/
 │   ├── main.cpp                # đọc config → nạp model → mỗi camera 3 luồng → in thống kê
 │   ├── camera/
@@ -193,7 +204,11 @@ cam-manager/
 │   │   └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
 │   ├── image/
 │   │   ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
-│   │   └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
+│   │   ├── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
+│   │   └── nv12_painter.cpp    # vẽ lên mặt Y/UV, font 5x7 viết sẵn
+│   ├── encode/
+│   │   ├── mpp_encoder.cpp     # cấu hình CBR, GOP, SPS/PPS mỗi IDR, import dma-buf
+│   │   └── rtsp_publisher.cpp  # appsrc → h264parse → rtspclientsink, thử lại mỗi 3 s
 │   ├── detect/
 │   │   ├── rknn_model.cpp      # nạp .rknn, hỏi kích thước vào/ra, input dma-buf zero-copy
 │   │   ├── postprocess.cpp     # NMS, nhãn
@@ -204,7 +219,8 @@ cam-manager/
 │   │   └── x11_preview.cpp     # appsrc → videoconvert → ximagesink, vẽ khung, bỏ khung khi chậm
 │   └── pipeline/
 │       ├── decode_worker.cpp   # submit() / run(), bỏ khung tới khung I khi đầy
-│       └── detect_worker.cpp   # chọn buffer trống, ô mới nhất, luồng NPU
+│       ├── detect_worker.cpp   # chọn buffer trống, ô mới nhất, luồng NPU
+│       └── stream_output.cpp   # đổi tọa độ, vẽ nhãn "PERSON 82%", đếm thống kê
 ├── tools/
 │   ├── detect_image.cpp        # chạy 1 model trên 1 ảnh NV12, in vật thể (kiểm tra model)
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
@@ -245,7 +261,26 @@ Mặc định build ở chế độ `Release`, có bật `-Wall -Wextra`.
 
 Nhấn **Ctrl+C** để dừng. Mã thoát `0` là bình thường, `1` là config sai hoặc không có camera nào chạy được.
 
-#### Xem trực tiếp qua MobaXterm
+#### Xem video phát lại (có khung nhận diện), mượt 15 fps
+
+1. Chạy mediamtx (RTSP server) trên board, để riêng 1 terminal:
+   ```bash
+   cd ~/rockchip/mediamtx && ./mediamtx mediamtx.yml
+   ```
+2. Chạy chương trình (camera trong config phải có mục `stream`):
+   ```bash
+   ~/cam-manager/build/cam_manager
+   ```
+   Log có dòng `[stream] đang phát rtsp://127.0.0.1:8554/tapo_c222`. Chạy chương trình trước mediamtx
+   cũng được: chương trình tự thử nối lại mỗi 3 s.
+3. Xem trên máy Windows (thay `<IP board>` bằng IP LAN hoặc IP Tailscale của board):
+   - **VLC**: Media → Open Network Stream → `rtsp://<IP board>:8554/tapo_c222`
+   - **Trình duyệt** (WebRTC, độ trễ thấp): `http://<IP board>:8889/tapo_c222`
+   - ffplay: `ffplay -rtsp_transport tcp rtsp://<IP board>:8554/tapo_c222`
+
+Video đã nén H.264 (~2 Mbit/s) nên mượt cả khi xem từ xa qua Tailscale, khác với X11 bên dưới.
+
+#### Xem trực tiếp qua MobaXterm (X11, để debug)
 
 Phải chạy trong **phiên SSH của MobaXterm** có bật **X11-Forwarding**. Biểu tượng X server ở góc trên bên phải
 phải đang bật. Terminal của VS Code không có X11.
@@ -270,8 +305,9 @@ Mỗi camera mở một cửa sổ 640×360. Đó là ảnh RGA thu nhỏ từ k
 Lưu ý:
 - Không thấy cửa sổ: xem ở **màn hình thứ hai** hoặc phía sau cửa sổ MobaXterm, tìm biểu tượng
   tên camera (ví dụ `tapo_c222`) trên taskbar của Windows.
-- Qua Tailscale (mạng ngoài), hình chỉ cập nhật khoảng **5 fps** vì băng thông. Camera vẫn chạy 15 fps
-  (`dec=15`), các khung thừa bị bỏ. Trong mạng LAN sẽ mượt hơn.
+- Hình X11 chỉ cập nhật khoảng **5 fps**, kể cả trong LAN: X11 qua SSH gửi ảnh **chưa nén**
+  (0,9 MB/khung) qua kênh SSH mã hóa, MobaXterm không có XShm. Camera vẫn chạy 15 fps (`dec=15`).
+  Muốn xem mượt thì dùng video phát lại ở trên.
 - Không có `DISPLAY`, hoặc không mở được X, thì chỉ báo lỗi và **tắt preview**. Camera vẫn chạy tiếp.
 - **Nếu phiên SSH bị đóng hẳn** khi đang xem, Xlib mất kết nối và sẽ thoát cả chương trình.
   Đây là hành vi mặc định của Xlib, không chặn được. Vì vậy chỉ bật preview khi debug.
@@ -281,6 +317,8 @@ Lưu ý:
 ## File cấu hình `config/cameras.yaml`
 
 ```yaml
+stream_server: rtsp://127.0.0.1:8554   # RTSP server nhận luồng phát lại (mặc định như này)
+
 models:                           # không bắt buộc
   - name: coco                    # tên để camera chọn
     type: yolov5                  # loại model (hiện có: yolov5)
@@ -299,6 +337,13 @@ cameras:
     codec: h265                   # h264 | h265
     latency_ms: 200               # 0..5000
     model: coco                   # bỏ trống = không nhận diện
+    stream:                       # phát lại video đã vẽ khung (bỏ mục này = không phát)
+      width: 1280                 # 160..3840, số chẵn (khác tỉ lệ camera thì có viền đen)
+      height: 720                 # 120..2160, số chẵn
+      fps: 15                     # fps dự kiến, cho bộ điều khiển bitrate
+      bitrate_kbps: 2000          # 100..20000
+      # path: tapo_c222           # đường dẫn trên server, mặc định = tên camera
+      # enabled: false            # tạm tắt mà không xóa mục
     enabled: true
 
   - name: usb_c310
@@ -325,6 +370,7 @@ Khi chia sẻ, hãy tạo một file mẫu `config/cameras.example.yaml` dùng m
 | Hợp lệ | URL phải bắt đầu bằng `rtsp://` và không chứa `user:pass@` |
 | Không trùng | Hai camera cùng `name`, hai model cùng `name`, hoặc hai camera USB cùng `device` |
 | Tham chiếu | `model: coc` mà không có model `coc` trong mục `models` → lỗi |
+| Không trùng path phát | Hai camera cùng `stream.path` → lỗi |
 
 Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng**, ví dụ:
 
@@ -576,6 +622,37 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   | `type: yolov9` / file model không có | Báo lỗi rõ, camera chạy không nhận diện |
   | `model: coc` (sai tên) / `conf: 1.5` | Báo lỗi config kèm số dòng, không chạy |
 
+### Bước 13: Vẽ khung + nhãn, mã hóa H.264, phát qua mediamtx (module `encode/`)
+
+- **Vì sao không vẽ thẳng lên ảnh MPP giải mã ra**: ảnh đó còn là khung tham chiếu cho các khung sau, vẽ lên
+  sẽ làm hỏng hình. Nên RGA copy + thu nhỏ sang 1 buffer NV12 riêng (1280×720) rồi mới vẽ.
+- **`Nv12Painter`** (`image/`): vẽ viền / nền / chữ thẳng lên mặt Y và UV, không đổi sang RGB.
+  Font bitmap 5x7 viết sẵn (A-Z, 0-9, vài ký hiệu). Nhãn dạng `PERSON 82%` trên nền màu của lớp;
+  độ dày viền và cỡ chữ theo chiều cao video (720p: viền 3, chữ cao 18 điểm ảnh).
+- **`MppEncoder`** (`encode/`): H.264 High, CBR, IDR mỗi 2 s, **SPS/PPS trước mỗi IDR** (người xem vào giữa chừng
+  xem được ngay). Ảnh vào là dma-buf của RGA, import 1 lần (`MPP_BUFFER_TYPE_EXT_DMA`), không copy.
+- **`RtspPublisher`** (`encode/`): `appsrc ! h264parse ! rtspclientsink` trên **luồng riêng** với hàng đợi.
+  Lần đầu làm chung luồng giải mã thì mỗi lần thử nối lại server làm luồng giải mã chậm (chỉ còn 10 fps)
+  → tách luồng. Server tắt: báo 1 lần, thử lại mỗi 3 s; nối lại được thì xin IDR ngay.
+  rtspclientsink báo PLAYING **trước** khi báo lỗi kết nối, nên chỉ coi là "đang phát" khi PLAYING 1 s không lỗi.
+- **`StreamOutput`** (`pipeline/`): ghép RGA → vẽ kết quả nhận diện **gần nhất** → mã hóa → phát. Chạy trên
+  luồng giải mã, khoảng 14 ms/khung. NPU chạy song song nên khung vẽ có thể trễ 1–2 khung so với hình.
+- Config: mục `stream` cho từng camera, `stream_server` chung. In thêm dòng `out=` mỗi giây.
+- `mpp_set_log_level(MPP_LOG_WARN)`: tắt log mức info của MPP (`fps chg ...` mỗi khi fps camera dao động).
+- **Sửa lỗi tiềm ẩn từ bước 8**: buffer giải mã của MPP cấp phát không giới hạn vùng nhớ. Khi dùng thêm bộ nhớ
+  (bộ mã hóa), một số buffer rơi **trên 4 GB**, RGA2 từ chối (`dmesg`: `RGA_MMU unsupported memory larger than 4G`)
+  → cứ 3 khung mất 1. Sửa: thêm cờ `MPP_BUFFER_FLAGS_DMA32` khi tạo buffer group của decoder.
+  RgaResizer NV12 giờ căn số dòng lên bội 16 cho bộ mã hóa.
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | Tapo 2560×1440 → phát 1280×720 | `ffprobe`: H.264 High 1280×720; ghi lại 4,8 s được 72 khung (**15 fps**), khoảng 2 Mbit/s, 14 ms/khung |
+  | Ảnh lấy từ luồng phát | Khung + nhãn `PERSON 36%`, `CHAIR 44%`, `LAPTOP 29%` đúng vị trí, chữ đọc rõ |
+  | Chưa chạy mediamtx | Báo lỗi 1 lần, camera + NPU vẫn chạy 15 fps, tự thử lại |
+  | Tắt mediamtx giữa chừng rồi bật lại | Báo lỗi 1 lần, tự nối lại, `ffprobe` đọc được luồng |
+  | CPU | cam_manager khoảng 25% của 1 nhân, mediamtx khoảng 3% |
+
 ### Thêm một loại model mới
 
 Ví dụ thêm YOLOv8:
@@ -651,11 +728,11 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [x] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm), bật bằng `CAM_PREVIEW=1`
 - [x] Tách giải mã + RGA sang luồng riêng, hàng đợi không chặn luồng nhận
 - [x] NPU: YOLOv5s bằng `librknnrt` 2.5.0, luồng riêng lấy ảnh mới nhất, thiết kế để thêm model khác
+- [x] Vẽ khung + nhãn, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 
 Chưa làm (theo thứ tự nên làm):
 
 - [ ] Thêm model thứ 2 (vd YOLOv8) theo mục [Thêm một loại model mới](#thêm-một-loại-model-mới)
-- [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 - [ ] `UsbSource`: `v4l2src ! image/jpeg ! appsink`. Tách lớp cha `GstSource` dùng chung
       vòng đời, watchdog và kết nối lại. `createSource(cfg)` trả về đúng loại nguồn
 - [ ] `mpp_decoder` cho MJPEG (camera USB)
@@ -683,4 +760,5 @@ Chưa làm (theo thứ tự nên làm):
 | Stride | Mỗi dòng ảnh trong bộ nhớ dài `horStride` byte (≥ width). Đọc ảnh phải nhảy theo stride |
 | Phần cứng MPP | Chỉ giải mã H.264/H.265 4:2:0 (8-bit, H.265 có thể 10-bit). Không hỗ trợ 4:4:4/RGB |
 | dma-buf và cache | CPU đọc dữ liệu phần cứng vừa ghi thì phải `DMA_BUF_IOCTL_SYNC` trước, nếu không có thể đọc phải dữ liệu cũ trong cache |
-| RGA2 (RK3566) | Chỉ truy cập được bộ nhớ dưới 4 GB, nên cấp phát từ heap `system-dma32`. Rect YUV phải là số chẵn |
+| RGA2 (RK3566) | Chỉ truy cập được bộ nhớ dưới 4 GB: tự cấp phát thì dùng heap `system-dma32`, buffer của MPP thì thêm cờ `MPP_BUFFER_FLAGS_DMA32`. Lỗi này **thỉnh thoảng** mới xảy ra (tùy buffer rơi vào đâu) → xem `dmesg`. Rect YUV phải là số chẵn |
+| Vẽ lên ảnh giải mã | Không vẽ lên buffer của decoder (là khung tham chiếu) → copy bằng RGA rồi mới vẽ |

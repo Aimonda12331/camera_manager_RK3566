@@ -77,7 +77,8 @@ RgaResizer::RgaResizer(int dstWidth, int dstHeight, PixelFormat dstFormat, Fit f
     : dstW_(dstWidth), dstH_(dstHeight),
       // RGA yêu cầu stride theo chiều ngang căn lề 16 điểm ảnh
       dstWStride_(alignUp(dstWidth, 16)),
-      dstHStride_(dstFormat == PixelFormat::NV12 ? alignUp(dstHeight, 2) : dstHeight),
+      // NV12 thường đưa vào bộ mã hóa MPP → căn số dòng lên bội 16 (vd 1080 → 1088)
+      dstHStride_(dstFormat == PixelFormat::NV12 ? alignUp(dstHeight, 16) : dstHeight),
       dstFmt_(dstFormat), fit_(fit), padValue_(padValue),
       buf_(bufferSize(dstWStride_, dstHStride_, dstFormat)) {
     dstHandle_ = importbuffer_fd(buf_.fd(), static_cast<int>(buf_.size()));

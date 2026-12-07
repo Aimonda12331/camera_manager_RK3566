@@ -9,6 +9,15 @@ namespace camera {
         Usb
     };
 
+    // Phát lại video đã vẽ khung (mã hóa H.264, đẩy lên RTSP server)
+    struct StreamConfig {
+        bool enabled = false;           // có mục 'stream' trong camera thì bật
+        int width = 1280, height = 720; // kích thước video phát (chẵn)
+        int fps = 15;                   // fps dự kiến (cho bộ điều khiển bitrate)
+        int bitrateKbps = 2000;
+        std::string path;               // đường dẫn trên server, mặc định = tên camera
+    };
+
     struct CameraConfig {
         std::string name;
         SourceType type = SourceType::Rtsp;
@@ -26,6 +35,9 @@ namespace camera {
 
         // --- nhận diện ---
         std::string model;              // tên model trong mục 'models', rỗng = không nhận diện
+
+        // --- phát lại ---
+        StreamConfig stream;
 
         std::string fullUrl() const;
         std::string maskedUrl() const;
@@ -45,6 +57,7 @@ namespace camera {
     struct AppConfig {
         std::vector<ModelConfig> models;    // có thể rỗng (không camera nào nhận diện)
         std::vector<CameraConfig> cameras;
+        std::string streamServer = "rtsp://127.0.0.1:8554";   // RTSP server nhận luồng phát (mediamtx)
     };
 
     AppConfig loadAppConfig(const std::string& path);

@@ -19,10 +19,12 @@
 #include "camera/rtsp_source.hpp"
 #include "decode/mpp_decoder.hpp"
 #include "detect/detector.hpp"
+#include "detect/postprocess.hpp"
 #include "display/x11_preview.hpp"
 #include "image/rga_resizer.hpp"
 #include "pipeline/decode_worker.hpp"
 #include "pipeline/detect_worker.hpp"
+#include "pipeline/stream_output.hpp"
 
 namespace {
 
@@ -38,20 +40,17 @@ std::string describe(const camera::CameraConfig& c) {
             std::to_string(c.height) + "@" + std::to_string(c.fps);
     }
     if (!c.model.empty()) s += "  model=" + c.model;
+    if (c.stream.enabled)
+        s += "  stream=" + std::to_string(c.stream.width) + "x" + std::to_string(c.stream.height) + "@" +
+             std::to_string(c.stream.bitrateKbps) + "kbps";
     return s;
-}
-
-// Màu khung theo lớp (BGRX 0x00RRGGBB), lớp nào cũng 1 màu cố định
-uint32_t classColor(int classId) {
-    static const uint32_t kColors[] = {0x00FF3838, 0x0000C2FF, 0x0031FF6E, 0x00FFB21D, 0x00CB38FF,
-                                       0x00FF37C7, 0x0048F90A, 0x00FFFF00, 0x0000FFFF, 0x00FF8000};
-    return kColors[(classId < 0 ? 0 : classId) % (sizeof(kColors) / sizeof(kColors[0]))];
 }
 
 // Một camera đang chạy, tối đa 3 luồng:
 //   luồng nhận    (src)    : RTSP → khung nén → worker->submit()          (không chặn)
-//   luồng giải mã (worker) : MPP → NV12 → RGA preview → cửa sổ X11
-//                                        └→ detector->submit() (RGA ảnh vào model, không chờ NPU)
+//   luồng giải mã (worker) : MPP → NV12 ─┬→ detector->submit() (RGA ảnh vào model, không chờ NPU)
+//                                        ├→ RGA preview → cửa sổ X11
+//                                        └→ stream: RGA → vẽ lastDets → mã hóa H.264 → RTSP
 //   luồng NPU   (detector) : ảnh mới nhất → Detector::detect() → lastDets
 struct Running {
     // Bộ đếm + kết quả: khai báo ĐẦU để sống lâu hơn mọi luồng bên dưới
@@ -65,12 +64,14 @@ struct Running {
 
     // THỨ TỰ QUAN TRỌNG: thành viên bị hủy theo thứ tự NGƯỢC khai báo.
     //   src hủy đầu tiên    → luồng nhận dừng, không còn ai gọi worker->submit()
-    //   worker hủy kế tiếp  → luồng giải mã dừng, không còn ai gọi detector->submit(), RGA, preview
+    //   worker hủy kế tiếp  → luồng giải mã dừng, không còn ai dùng stream, detector->submit(), preview
+    //   stream hủy          → đóng kết nối RTSP
     //   detector hủy tiếp   → luồng NPU dừng, không còn ai ghi lastDets / setBoxes
     //   rồi mới tới preview, toPreview và các biến ở trên.
     std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11)
     std::unique_ptr<display::X11Preview> preview;    // cửa sổ X11, chỉ có khi CAM_PREVIEW=1
     std::unique_ptr<pipeline::DetectWorker> detector;// luồng NPU, chỉ có khi camera có 'model'
+    std::unique_ptr<pipeline::StreamOutput> stream;  // phát lại, chỉ có khi camera có 'stream'
     std::unique_ptr<pipeline::DecodeWorker> worker;  // luồng giải mã
     std::unique_ptr<camera::RtspSource> src;         // luồng nhận
 };
@@ -206,7 +207,7 @@ int main(int argc, char* argv[]) {
                         for (const auto& d : res.dets)
                             boxes.push_back({static_cast<int>(d.x1 * sx), static_cast<int>(d.y1 * sy),
                                              static_cast<int>(d.x2 * sx), static_cast<int>(d.y2 * sy),
-                                             classColor(d.classId)});
+                                             detect::classColor(d.classId)});
                         p->preview->setBoxes(std::move(boxes));
                     }
                     std::lock_guard<std::mutex> lk(p->detMu);
@@ -219,7 +220,17 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // ----- Luồng giải mã: mỗi khung NV12 từ MPP → RGA → preview + NPU -----
+        // ----- Phát lại (nếu camera có 'stream') -----
+        if (c.stream.enabled) {
+            try {
+                r->stream = std::make_unique<pipeline::StreamOutput>(
+                    name, c.stream, app.streamServer + "/" + c.stream.path);
+            } catch (const std::exception& e) {
+                camera::logLine("[" + c.name + "] phát lại lỗi: " + e.what() + " → chạy không phát", true);
+            }
+        }
+
+        // ----- Luồng giải mã: mỗi khung NV12 từ MPP → RGA → NPU + preview + phát lại -----
         auto onDecoded = [p, name, snapshotDir, slowMs](const decode::DecodedFrame& d) {
             p->decoded++;
 
@@ -254,6 +265,16 @@ int main(int argc, char* argv[]) {
                 b.beginCpuAccess();
                 p->preview->push(b.data(), o.wstride * image::bytesPerPixel(o.format));
                 b.endCpuAccess();
+            }
+
+            // Phát lại: vẽ kết quả nhận diện GẦN NHẤT (NPU chạy song song nên có thể trễ 1-2 khung)
+            if (p->stream) {
+                std::vector<detect::Detection> dets;
+                {
+                    std::lock_guard<std::mutex> lk(p->detMu);
+                    dets = p->lastDets;
+                }
+                p->stream->push(v, d.ptsNs, dets);
             }
 
             if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
@@ -339,10 +360,22 @@ int main(int argc, char* argv[]) {
                 camera::logLine("[" + r->src->config().name + "]   npu=" + std::to_string(n) + " fps  " +
                                 npu + " ms  skip=" + std::to_string(skip) + "  thấy: " + objs);
             }
+
+            // out = số khung phát / giây, ms mỗi khung (RGA + vẽ + mã hóa), bitrate thật
+            if (r->stream) {
+                uint64_t n = r->stream->takeFrames();
+                uint64_t us = r->stream->takeUs();
+                uint64_t ob = r->stream->takeBytes();
+                char ms[16];
+                std::snprintf(ms, sizeof(ms), "%.1f", n ? us / 1000.0 / n : 0.0);
+                camera::logLine("[" + r->src->config().name + "]   out=" + std::to_string(n) + " fps  " + ms +
+                                " ms  " + std::to_string(ob * 8 / 1000) + " kbit/s  " +
+                                (r->stream->connected() ? "đang phát " + r->stream->url() : "chưa nối được server"));
+            }
         }
     }
 
     camera::logLine("đang dừng...");
-    running.clear();   // hủy Running: src → worker → detector → preview (xem thứ tự trong struct)
+    running.clear();   // hủy Running: src → worker → stream → detector → preview (xem thứ tự trong struct)
     return 0;
 }

@@ -46,6 +46,7 @@ target_compile_options(decode PRIVATE -Wall -Wextra)
 add_library(image STATIC
     src/image/dma_buffer.cpp
     src/image/rga_resizer.cpp
+    src/image/nv12_painter.cpp
 )
 target_include_directories(image PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(image PUBLIC PkgConfig::RGA)
@@ -58,6 +59,15 @@ add_library(display STATIC
 target_include_directories(display PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(display PUBLIC PkgConfig::GST)
 target_compile_options(display PRIVATE -Wall -Wextra)
+
+# Thư viện mã hóa + phát: H.264 bằng MPP, đẩy lên RTSP server bằng GStreamer
+add_library(encode STATIC
+    src/encode/mpp_encoder.cpp
+    src/encode/rtsp_publisher.cpp
+)
+target_include_directories(encode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(encode PUBLIC camera PkgConfig::MPP PkgConfig::GST)
+target_compile_options(encode PRIVATE -Wall -Wextra)
 
 # Thư viện nhận diện: Detector (giao diện chung) + RknnModel (NPU) + từng loại model
 add_library(detect STATIC
@@ -74,14 +84,15 @@ target_compile_options(detect PRIVATE -Wall -Wextra)
 add_library(pipeline STATIC
     src/pipeline/decode_worker.cpp
     src/pipeline/detect_worker.cpp
+    src/pipeline/stream_output.cpp
 )
 target_include_directories(pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(pipeline PUBLIC camera decode image detect Threads::Threads)
+target_link_libraries(pipeline PUBLIC camera decode image detect encode Threads::Threads)
 target_compile_options(pipeline PRIVATE -Wall -Wextra)
 
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode image display detect pipeline)
+target_link_libraries(cam_manager PRIVATE camera decode image display detect encode pipeline)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)

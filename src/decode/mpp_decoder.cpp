@@ -214,9 +214,13 @@ void MppDecoder::handleInfoChange(void* frm) {
                     std::to_string(bufSize / 1024) + " KB");
 
     if (!group_) {
-        // Buffer kiểu DRM = dma-buf: có fd để RGA/NPU dùng thẳng, không copy
+        // Buffer kiểu DRM = dma-buf: có fd để RGA/NPU dùng thẳng, không copy.
+        // DMA32: cấp phát dưới 4 GB. RGA2 của RK3566 KHÔNG đọc được bộ nhớ trên 4 GB
+        // (kernel báo "RGA_MMU unsupported memory larger than 4G"); thiếu cờ này thì
+        // khung nào rơi vào buffer trên 4 GB sẽ bị RGA từ chối.
         MppBufferGroup grp = nullptr;
-        if (mpp_buffer_group_get_internal(&grp, MPP_BUFFER_TYPE_DRM) != MPP_OK) {
+        const auto type = static_cast<MppBufferType>(MPP_BUFFER_TYPE_DRM | MPP_BUFFER_FLAGS_DMA32);
+        if (mpp_buffer_group_get_internal(&grp, type) != MPP_OK) {
             camera::logLine("[mpp] không tạo được buffer group", true);
             return;
         }
