@@ -9,34 +9,38 @@ resize bằng RGA, nhận diện vật thể bằng NPU, rồi phát lại qua R
 | Phần cứng | Orange Pi 3B, RK3566 (4× Cortex-A55, NPU 0.8 TOPS), RAM 4 GB |
 | Hệ điều hành | Debian 12 (bookworm), kernel 5.10.160-rockchip-rk356x |
 | Ngôn ngữ | C++17, CMake |
-| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7, Rockchip MPP 1.3.10 (`~/rockchip/prefix`) |
+| Thư viện | GStreamer 1.22 (`gstreamer-1.0`, `gstreamer-app-1.0`), yaml-cpp 0.7, Rockchip MPP 1.3.10 và librga 1.10.6 (`~/rockchip/prefix`) |
 | Camera đã thử | Tapo C222 (RTSP, H.265 2560×1440 @ 15 fps, có luồng audio PCMA), Logitech C310 (USB, MJPEG) |
 
 ---
 
 ## Trạng thái hiện tại
 
-**Đã xong:** đọc config YAML (có kiểm tra lỗi), nguồn RTSP tự kết nối lại, và
-**giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf.
-Camera Tapo 2560×1440 giải mã đủ **15 fps** (đúng fps của camera), cả chương trình
-dùng khoảng **14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
+**Đã xong:** đọc config YAML (có kiểm tra lỗi), nguồn RTSP tự kết nối lại,
+**giải mã H.265 bằng phần cứng MPP** ra ảnh NV12 trong dma-buf, và
+**resize + đổi màu bằng RGA** (zero-copy từ fd của MPP):
+- RGB 640×640 letterbox: đầu vào cho YOLO.
+- BGRX 640×360: dùng cho hiển thị.
+
+Camera Tapo 2560×1440 chạy đủ **15 fps**, RGA mất khoảng 15 ms mỗi khung cho cả hai ảnh,
+cả chương trình dùng khoảng **11–14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
 ```
 [mpp] decoder h265 sẵn sàng
+rga_api version 1.10.6_[3]
 [tapo_c222] kết nối rtsp://admin:***@192.168.1.100:554/stream1
 [tapo_c222] đã nối pad video/H265
-[tapo_c222] đã nhận khung đầu tiên
 [mpp] info change: 2560x1440  stride 2752x1440  buf 6966 KB
-[tapo_c222] bỏ qua pad audio/PCMA
-[tapo_c222] khung giải mã đầu tiên: 2560x1440 NV12, dma-buf fd=24
-[tapo_c222] online pkt=27  dec=15 fps  1262 kbit/s  key=0  reconnect=0
-[tapo_c222] online pkt=27  dec=15 fps  2389 kbit/s  key=1  reconnect=0
+[rga] letterbox 2560x1440 → 640x360 tại (0,140) trong 640x640
+[tapo_c222] khung đầu tiên: 2560x1440 NV12 fd=27  RGA yolo 9.95 ms, preview 7.09 ms
+[tapo_c222] online pkt=27  dec=15 fps  rga=14.8 ms  1004 kbit/s  key=0  reconnect=0
 ```
 
 - `pkt`: số gói nén nhận được mỗi giây. Tapo gửi thêm các gói chỉ chứa SEI, nên con số này lớn hơn fps.
 - `dec`: số khung giải mã ra ảnh mỗi giây, đây là **fps thật**.
+- `rga`: thời gian RGA trung bình mỗi khung, tính cả 2 lần resize.
 
-**Chưa làm:** nguồn USB, RGA, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
+**Chưa làm:** nguồn USB, hiển thị, NPU, phát lại video. Xem mục [Lộ trình](#lộ-trình).
 
 ---
 
@@ -44,7 +48,7 @@ dùng khoảng **14% của một nhân CPU**. Nhấn Ctrl+C thì thoát sạch.
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện "camera", "decode" + chương trình cam_manager
+├── CMakeLists.txt              # thư viện "camera", "decode", "image" + chương trình cam_manager
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -56,14 +60,20 @@ cam-manager/
 │   └── frame_stats.hpp         # (trống, chưa làm)
 ├── include/decode/
 │   └── mpp_decoder.hpp         # class MppDecoder, struct DecodedFrame (NV12), writeNv12()
+├── include/image/
+│   ├── dma_buffer.hpp          # class DmaBuffer: cấp phát dma-buf từ /dev/dma_heap
+│   └── rga_resizer.hpp         # class RgaResizer, ImageView, PixelFormat, Fit (Stretch/Letterbox)
 ├── src/
-│   ├── main.cpp                # đọc config → chạy camera + giải mã → in fps mỗi giây
+│   ├── main.cpp                # đọc config → camera → giải mã → RGA → in fps mỗi giây
 │   ├── camera/
 │   │   ├── camera_config.cpp   # đọc + kiểm tra YAML
 │   │   ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
 │   │   └── frame_stats.cpp     # (trống, chưa làm)
-│   └── decode/
-│       └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
+│   ├── decode/
+│   │   └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
+│   └── image/
+│       ├── dma_buffer.cpp      # DMA_HEAP_IOCTL_ALLOC, mmap, đồng bộ cache
+│       └── rga_resizer.cpp     # resize + đổi màu bằng RGA (im2d), letterbox
 ├── tools/
 │   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
 │   └── demo.yaml
@@ -280,6 +290,37 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   | Mất kết nối, nguồn quay lại với độ phân giải khác (640×360 → 1280×720) | Info change xử lý đúng, giải mã tiếp |
   | Luồng H.265 RGB/4:4:4 (profile Rext) | Phần cứng RK3566 **không hỗ trợ**. Chính `mpi_dec_test` của Rockchip cũng treo. Decoder báo lỗi một lần, không làm chậm nguồn |
 
+### Bước 9: Resize và đổi màu bằng RGA (module `image/`)
+
+- Module riêng `image/` (thư viện `image`) chỉ phụ thuộc librga, **không phụ thuộc MPP hay GStreamer**.
+  Ảnh nguồn được mô tả bằng `ImageView {fd, width, height, wstride, hstride, format}`.
+- **`DmaBuffer`**: cấp phát dma-buf bằng `DMA_HEAP_IOCTL_ALLOC` trên `/dev/dma_heap/system-dma32`, rồi `mmap`.
+  - Dùng heap `dma32` vì **RGA2 trên RK3566 chỉ truy cập được địa chỉ dưới 4 GB**.
+  - Bộ nhớ có cache, nên CPU đọc hoặc ghi phải bọc bằng `beginCpuAccess()` / `endCpuAccess()` (`DMA_BUF_IOCTL_SYNC`).
+  - NPU sau này sẽ dùng lại `DmaBuffer` để nhận ảnh qua fd.
+- **`RgaResizer`**: kích thước và định dạng đích cố định, bộ nhớ đích cấp phát và `importbuffer_fd` **một lần**.
+  - Mỗi khung: import fd nguồn của MPP → `improcess(src, dst, srect, drect, IM_SYNC)`.
+    RGA resize và đổi màu NV12 → RGB/BGRX **trong cùng một lượt**.
+  - `Fit::Letterbox`: `scale = min(640/w, 640/h)`, ảnh nằm giữa, phần đệm màu xám 114.
+    Phần đệm được tô bằng CPU **một lần** khi nguồn đổi kích thước, vì mỗi khung RGA chỉ ghi vào vùng ảnh.
+    Có `scale()`, `padX()`, `padY()` để sau này đổi tọa độ khung nhận diện về ảnh gốc.
+  - Các giá trị rect đều làm tròn chẵn, vì YUV420 yêu cầu vậy. Stride đích căn lề 16 điểm ảnh.
+- `main`: mỗi camera có `toYolo` (RGB888 640×640 letterbox) và `toPreview` (BGRX8888 640×360 stretch).
+  Cả hai đều khai báo trước `src`, để luồng của `src` dừng trước rồi mới hủy chúng. In thêm `rga=` ms/khung.
+  `CAM_SNAPSHOT_DIR` lưu thêm `*_yolo_640x640.rgb` và `*_preview_640x360.bgrx`. Xem bằng:
+  ```bash
+  ffmpeg -f rawvideo -pix_fmt rgb24 -s 640x640 -i /tmp/tapo_c222_yolo_640x640.rgb /tmp/yolo.png
+  ffmpeg -f rawvideo -pix_fmt bgr0  -s 640x360 -i /tmp/tapo_c222_preview_640x360.bgrx /tmp/preview.png
+  ```
+- Kết quả thử:
+
+  | Tình huống | Kết quả |
+  |---|---|
+  | Tapo 2560×1440 → YOLO + preview | Khoảng 15 ms/khung cho cả hai (khoảng 7,5 ms mỗi ảnh), vẫn 15 fps, CPU 11% của 1 nhân. Ảnh đúng màu, letterbox đúng (`padY=140`) |
+  | Nguồn đổi 640×360 → 1280×720 | Letterbox tính lại tự động, không lỗi. RGA 2,6 ms → 7 ms |
+
+  Thời gian RGA tăng theo kích thước **ảnh nguồn**, vì RGA2 phải đọc hết ảnh gốc.
+
 ---
 
 ## Cách thử khi không có camera
@@ -331,7 +372,8 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 - [ ] `frame_stats`: chuyển phần đếm fps/bitrate ra khỏi `main`
 - [ ] Tách giải mã sang luồng riêng (bỏ độ trễ 1 khung, không chặn luồng nhận)
 - [ ] `mpp_decoder` cho MJPEG (camera USB)
-- [ ] RGA: resize NV12 thành RGB 640×640, dùng chung DMA buffer, không copy qua CPU
+- [x] RGA: resize NV12 thành RGB 640×640 letterbox và BGRX 640×360, zero-copy qua dma-buf
+- [ ] Preview: hiển thị ảnh BGRX 640×360 qua X11 (MobaXterm)
 - [ ] NPU: YOLOv5s bằng `librknnrt` 2.5.0 (khoảng 18 fps theo đo đạc trước đây)
 - [ ] Vẽ khung, mã hóa H.264 bằng MPP, phát qua RTSP/WebRTC (mediamtx)
 - [ ] Chạy như service (systemd), đường dẫn config `/etc/cam-manager/`
@@ -351,3 +393,5 @@ gst-launch-1.0 rtspsrc location="$CAM_URL" latency=200 protocols=tcp ! rtph265de
 | Thứ tự hủy thành viên | Ngược với thứ tự khai báo. Thứ được dùng bởi một luồng phải sống lâu hơn luồng đó |
 | Stride | Mỗi dòng ảnh trong bộ nhớ dài `horStride` byte (≥ width). Đọc ảnh phải nhảy theo stride |
 | Phần cứng MPP | Chỉ giải mã H.264/H.265 4:2:0 (8-bit, H.265 có thể 10-bit). Không hỗ trợ 4:4:4/RGB |
+| dma-buf và cache | CPU đọc dữ liệu phần cứng vừa ghi thì phải `DMA_BUF_IOCTL_SYNC` trước, nếu không có thể đọc phải dữ liệu cũ trong cache |
+| RGA2 (RK3566) | Chỉ truy cập được bộ nhớ dưới 4 GB, nên cấp phát từ heap `system-dma32`. Rect YUV phải là số chẵn |

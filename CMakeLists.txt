@@ -18,6 +18,7 @@ find_package(Threads REQUIRED)
 set(RK_PREFIX "$ENV{HOME}/rockchip/prefix" CACHE PATH "Thư mục cài MPP / RGA / RKNN")
 set(ENV{PKG_CONFIG_PATH} "${RK_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 pkg_check_modules(MPP REQUIRED IMPORTED_TARGET rockchip_mpp)
+pkg_check_modules(RGA REQUIRED IMPORTED_TARGET librga)
 
 # Thư viện module camera
 add_library(camera STATIC
@@ -37,9 +38,18 @@ target_include_directories(decode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(decode PUBLIC PkgConfig::MPP Threads::Threads)
 target_compile_options(decode PRIVATE -Wall -Wextra)
 
+# Thư viện xử lý ảnh: dma-buf + resize/đổi màu bằng RGA, không phụ thuộc GStreamer/MPP
+add_library(image STATIC
+    src/image/dma_buffer.cpp
+    src/image/rga_resizer.cpp
+)
+target_include_directories(image PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(image PUBLIC PkgConfig::RGA)
+target_compile_options(image PRIVATE -Wall -Wextra)
+
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode)
+target_link_libraries(cam_manager PRIVATE camera decode image)
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)
