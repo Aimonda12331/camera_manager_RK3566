@@ -80,4 +80,7 @@ protected:
 // hoặc không nạp được model.
 std::unique_ptr<Detector> createDetector(const camera::ModelConfig& cfg);
 
+// Các giá trị 'type' createDetector() nhận (để giao diện web cho chọn)
+std::vector<std::string> detectorTypes();
+
 }  // namespace detect

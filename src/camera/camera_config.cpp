@@ -116,6 +116,7 @@ CameraConfig parseCamera(const YAML::Node& n) {
             const char* p = std::getenv(env.c_str());
             if (!p) fail(n["password_env"], "biến môi trường '" + env + "' chưa được đặt");
             c.password = p;
+            c.passwordEnv = env;
         } else {
             c.password = opt<std::string>(n, "password", "");
         }
@@ -256,6 +257,69 @@ AppConfig loadAppConfig(const std::string& path) {
         app.cameras.push_back(std::move(c));
     }
     return app;
+}
+
+// Ghi đúng các trường loadAppConfig() đọc, để đọc lại cho ra cùng cấu hình
+void saveAppConfig(const std::string& path, const AppConfig& app) {
+    YAML::Emitter out;
+    out.SetFloatPrecision(4);   // 0.45f → "0.45" thay vì "0.449999988"
+    out << YAML::BeginMap;
+    out << YAML::Key << "stream_server" << YAML::Value << app.streamServer;
+
+    out << YAML::Key << "models" << YAML::Value << YAML::BeginSeq;
+    for (const auto& m : app.models) {
+        out << YAML::BeginMap;
+        out << YAML::Key << "name" << YAML::Value << m.name;
+        out << YAML::Key << "type" << YAML::Value << m.type;
+        out << YAML::Key << "path" << YAML::Value << m.path;
+        if (!m.labels.empty()) out << YAML::Key << "labels" << YAML::Value << m.labels;
+        out << YAML::Key << "conf" << YAML::Value << m.conf;
+        out << YAML::Key << "nms" << YAML::Value << m.nms;
+        if (!m.classes.empty()) out << YAML::Key << "classes" << YAML::Value << YAML::Flow << m.classes;
+        out << YAML::EndMap;
+    }
+    out << YAML::EndSeq;
+
+    out << YAML::Key << "cameras" << YAML::Value << YAML::BeginSeq;
+    for (const auto& c : app.cameras) {
+        out << YAML::BeginMap;
+        out << YAML::Key << "name" << YAML::Value << c.name;
+        if (c.type == SourceType::Rtsp) {
+            out << YAML::Key << "url" << YAML::Value << c.url;
+            if (!c.username.empty()) out << YAML::Key << "username" << YAML::Value << c.username;
+            if (!c.passwordEnv.empty())
+                out << YAML::Key << "password_env" << YAML::Value << c.passwordEnv;
+            else if (!c.password.empty())
+                out << YAML::Key << "password" << YAML::Value << YAML::DoubleQuoted << c.password;
+            out << YAML::Key << "codec" << YAML::Value << c.codec;
+            out << YAML::Key << "latency_ms" << YAML::Value << c.latencyMs;
+        } else {
+            out << YAML::Key << "type" << YAML::Value << "usb";
+            out << YAML::Key << "device" << YAML::Value << c.device;
+            out << YAML::Key << "format" << YAML::Value << c.format;
+            out << YAML::Key << "width" << YAML::Value << c.width;
+            out << YAML::Key << "height" << YAML::Value << c.height;
+            out << YAML::Key << "fps" << YAML::Value << c.fps;
+        }
+        if (!c.model.empty()) out << YAML::Key << "model" << YAML::Value << c.model;
+        if (c.stream.enabled) {
+            out << YAML::Key << "stream" << YAML::Value << YAML::BeginMap;
+            out << YAML::Key << "width" << YAML::Value << c.stream.width;
+            out << YAML::Key << "height" << YAML::Value << c.stream.height;
+            out << YAML::Key << "fps" << YAML::Value << c.stream.fps;
+            out << YAML::Key << "bitrate_kbps" << YAML::Value << c.stream.bitrateKbps;
+            out << YAML::EndMap;
+        }
+        out << YAML::Key << "enabled" << YAML::Value << c.enabled;
+        out << YAML::EndMap;
+    }
+    out << YAML::EndSeq;
+    out << YAML::EndMap;
+
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) throw std::runtime_error("không ghi được file: " + path);
+    const bool ok = std::fputs(out.c_str(), f) >= 0 && std::fputs("\n", f) >= 0;
+    if (std::fclose(f) != 0 || !ok) throw std::runtime_error("ghi file lỗi: " + path);
 }
 
 }  // namespace camera

@@ -4,9 +4,11 @@
 
 #include "pipeline/camera_pipeline.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <map>
+#include <set>
 
 #include "camera/log.hpp"
 #include "detect/postprocess.hpp"
@@ -102,6 +104,20 @@ void CameraPipeline::onResult(const DetectWorker::Result& res) {
                              detect::classColor(d.classId)});
         preview_->setBoxes(std::move(boxes));
     }
+
+    // Sự kiện cho khung log: một lớp vừa xuất hiện (vắng ≥ kEventGap rồi mới thấy lại)
+    const auto now = std::chrono::steady_clock::now();
+    std::set<std::string> present;
+    for (const auto& d : res.dets) {
+        const std::string label = d.label.empty() ? "#" + std::to_string(d.classId) : d.label;
+        if (!present.insert(label).second) continue;   // mỗi lớp báo 1 lần / kết quả
+        auto it = lastSeen_.find(label);
+        if (it == lastSeen_.end() || now - it->second >= kEventGap)
+            camera::logLine("[" + cfg_.name + "] phát hiện " + label + " " +
+                            std::to_string(static_cast<int>(std::lround(d.score * 100))) + "%");
+    }
+    for (const auto& label : present) lastSeen_[label] = now;
+
     std::lock_guard<std::mutex> lk(detMu_);
     lastDets_ = res.dets;
 }
@@ -215,7 +231,7 @@ void CameraPipeline::tick() {
                     "rga=" + avgMs(rgaUs, rgaN) + " ms  q=" + std::to_string(s.qMax) +
                     " drop=" + std::to_string(s.drop) + "  " +
                     std::to_string(s.kbit) + " kbit/s  key=" + std::to_string(s.key) +
-                    "  reconnect=" + std::to_string(s.reconnects));
+                    "  reconnect=" + std::to_string(s.reconnects), false, false);
 
     // npu = số lần nhận diện / giây, ms trung bình mỗi lần, skip = ảnh bị thay
     // trước khi NPU kịp lấy (NPU chậm hơn camera), rồi các vật thể thấy lần gần nhất
@@ -231,7 +247,7 @@ void CameraPipeline::tick() {
             s.seen = summarize(lastDets_);
         }
         camera::logLine("[" + name + "]   npu=" + std::to_string(s.npuFps) + " fps  " +
-                        avgMs(us, s.npuFps) + " ms  skip=" + std::to_string(s.npuSkip) + "  thấy: " + s.seen);
+                        avgMs(us, s.npuFps) + " ms  skip=" + std::to_string(s.npuSkip) + "  thấy: " + s.seen, false, false);
     }
 
     // out = số khung phát / giây, ms mỗi khung (RGA + vẽ + mã hóa), bitrate thật
@@ -245,7 +261,7 @@ void CameraPipeline::tick() {
         outFps_ = s.outFps;
         camera::logLine("[" + name + "]   out=" + std::to_string(s.outFps) + " fps  " + avgMs(us, s.outFps) +
                         " ms  " + std::to_string(s.outKbit) + " kbit/s  " +
-                        (s.streaming ? "đang phát " + stream_->url() : "chưa nối được server"));
+                        (s.streaming ? "đang phát " + stream_->url() : "chưa nối được server"), false, false);
     }
 
     std::lock_guard<std::mutex> lk(statsMu_);

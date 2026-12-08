@@ -14,7 +14,9 @@
 // =============================================================================
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -87,6 +89,10 @@ private:
 
     std::mutex detMu_;                                            // bảo vệ lastDets_
     std::vector<detect::Detection> lastDets_;                     // kết quả nhận diện gần nhất
+
+    // Lần cuối thấy mỗi lớp (chỉ luồng NPU dùng), để ghi "phát hiện ..." khi lớp mới xuất hiện
+    static constexpr std::chrono::seconds kEventGap{3};
+    std::map<std::string, std::chrono::steady_clock::time_point> lastSeen_;
 
     mutable std::mutex statsMu_;                                  // bảo vệ stats_
     Stats stats_;

@@ -90,11 +90,23 @@ target_include_directories(pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(pipeline PUBLIC camera decode image display detect encode Threads::Threads)
 target_compile_options(pipeline PRIVATE -Wall -Wextra)
 
+# Thư viện quản lý: bật / tắt / sửa camera lúc đang chạy + giao diện web (cpp-httplib)
+add_library(app STATIC
+    src/app/camera_manager.cpp
+    src/app/web_server.cpp
+)
+target_include_directories(app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(app SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+target_link_libraries(app PUBLIC camera detect pipeline Threads::Threads)
+target_compile_options(app PRIVATE -Wall -Wextra)
+
 # Chương trình chính
 add_executable(cam_manager src/main.cpp)
-target_link_libraries(cam_manager PRIVATE camera decode image display detect encode pipeline)
+target_link_libraries(cam_manager PRIVATE camera decode image display detect encode pipeline app)
 target_compile_definitions(cam_manager PRIVATE
-    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml")
+    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml"
+    WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web"
+    MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)
 
 # add_executable(fail_test tools/fail_test.cpp)

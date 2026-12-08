@@ -1,0 +1,315 @@
+// =============================================================================
+// camera_manager.cpp - Bật / tắt / sửa camera và model lúc đang chạy
+// =============================================================================
+
+#include "app/camera_manager.hpp"
+
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <exception>
+
+#include "app/json_util.hpp"
+#include "camera/log.hpp"
+
+namespace app {
+
+namespace {
+
+// Tên camera / model dùng làm đường dẫn RTSP và tên file → chỉ nhận chữ, số, '_' và '-'
+bool validName(const std::string& s) {
+    if (s.empty() || s.size() > 32) return false;
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
+}
+
+const char* kBadName = "tên chỉ gồm chữ không dấu, số, '_' hoặc '-', tối đa 32 ký tự";
+
+void replaceAll(std::string& s, const std::string& from, const std::string& to) {
+    for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size()))
+        s.replace(p, from.size(), to);
+}
+
+}  // namespace
+
+CameraManager::CameraManager(std::string configPath, camera::AppConfig cfg,
+                             pipeline::CameraPipeline::Options opt)
+    : path_(std::move(configPath)), cfg_(std::move(cfg)), opt_(std::move(opt)) {}
+
+CameraManager::~CameraManager() {
+    std::lock_guard<std::mutex> lk(mu_);
+    running_.clear();   // mỗi CameraPipeline tự dừng các luồng theo đúng thứ tự
+}
+
+void CameraManager::startEnabled() {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& c : cfg_.cameras) {
+        if (!c.enabled) continue;
+        if (c.type == camera::SourceType::Rtsp && static_cast<int>(running_.size()) >= kMaxRunning) {
+            errors_[c.name] = "chỉ chạy tối đa " + std::to_string(kMaxRunning) + " camera";
+            camera::logLine("[" + c.name + "] bỏ qua: " + errors_[c.name], true);
+            continue;
+        }
+        startLocked(c);
+    }
+}
+
+int CameraManager::runningCount() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return static_cast<int>(running_.size());
+}
+
+void CameraManager::tick() {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto& kv : running_) kv.second->tick();
+}
+
+const camera::CameraConfig* CameraManager::findLocked(const std::string& name) const {
+    for (const auto& c : cfg_.cameras)
+        if (c.name == name) return &c;
+    return nullptr;
+}
+
+// Model gốc: nạp lần đầu có camera cần, các camera dùng bản clone()
+detect::Detector* CameraManager::modelLocked(const std::string& name) {
+    auto it = models_.find(name);
+    if (it != models_.end()) return it->second.get();
+    for (const auto& m : cfg_.models) {
+        if (m.name != name) continue;
+        try {
+            models_[name] = detect::createDetector(m);
+        } catch (const std::exception& e) {
+            camera::logLine("[npu] " + std::string(e.what()) + " → các camera dùng model '" + name +
+                            "' chạy không nhận diện", true);
+            models_[name] = nullptr;
+        }
+        return models_[name].get();
+    }
+    return nullptr;
+}
+
+void CameraManager::startLocked(const camera::CameraConfig& c) {
+    errors_.erase(c.name);
+    if (c.type != camera::SourceType::Rtsp) {
+        errors_[c.name] = "chưa hỗ trợ camera usb";
+        camera::logLine("[" + c.name + "] bỏ qua: chưa hỗ trợ usb");
+        return;
+    }
+    std::unique_ptr<detect::Detector> det;
+    if (!c.model.empty()) {
+        if (detect::Detector* base = modelLocked(c.model)) {
+            try {
+                det = base->clone();
+            } catch (const std::exception& e) {
+                camera::logLine("[" + c.name + "] nhận diện lỗi: " + e.what() + " → chạy không nhận diện", true);
+            }
+        }
+    }
+    try {
+        running_[c.name] = std::make_unique<pipeline::CameraPipeline>(
+            c, std::move(det), c.stream.enabled ? cfg_.streamServer + "/" + c.name : "", opt_);
+        camera::logLine("[" + c.name + "] đã bật");
+    } catch (const std::exception& e) {
+        errors_[c.name] = e.what();
+        camera::logLine("[" + c.name + "] " + e.what(), true);
+    }
+}
+
+void CameraManager::stopLocked(const std::string& name) {
+    auto it = running_.find(name);
+    if (it == running_.end()) return;
+    running_.erase(it);   // hủy = dừng mọi luồng của camera này
+    camera::logLine("[" + name + "] đã tắt");
+}
+
+// Ghi file tạm → đọc lại để kiểm tra → hợp lệ thì thay file thật (bản cũ → .bak)
+std::string CameraManager::commitLocked(const camera::AppConfig& next) {
+    const std::string tmp = path_ + ".tmp";
+    camera::AppConfig loaded;
+    try {
+        camera::saveAppConfig(tmp, next);
+        struct stat st {};
+        if (::stat(path_.c_str(), &st) == 0) ::chmod(tmp.c_str(), st.st_mode & 0777);   // giữ quyền file cũ
+        loaded = camera::loadAppConfig(tmp);
+    } catch (const std::exception& e) {
+        std::remove(tmp.c_str());
+        std::string msg = e.what();
+        replaceAll(msg, tmp, "cấu hình");
+        return msg;
+    }
+    std::remove((path_ + ".bak").c_str());
+    if (std::rename(path_.c_str(), (path_ + ".bak").c_str()) != 0 || std::rename(tmp.c_str(), path_.c_str()) != 0)
+        return "không thay được file " + path_;
+    cfg_ = std::move(loaded);
+    return "";
+}
+
+std::string CameraManager::saveCamera(const std::string& original, camera::CameraConfig c, bool keepPassword) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!validName(c.name)) return kBadName;
+
+    camera::AppConfig next = cfg_;
+    auto& cams = next.cameras;
+    auto pos = cams.end();
+    if (!original.empty()) {
+        pos = std::find_if(cams.begin(), cams.end(), [&](const auto& x) { return x.name == original; });
+        if (pos == cams.end()) return "không có camera '" + original + "'";
+    }
+    if (c.name != original && findLocked(c.name)) return "đã có camera tên '" + c.name + "'";
+
+    if (pos != cams.end() && keepPassword) {
+        c.password = pos->password;
+        c.passwordEnv = pos->passwordEnv;
+    }
+    const bool wasRunning = !original.empty() && running_.count(original);
+    if (c.enabled && !wasRunning && static_cast<int>(running_.size()) >= kMaxRunning)
+        return "đã đủ " + std::to_string(kMaxRunning) + " camera đang chạy, hãy tắt bớt trước";
+
+    if (pos != cams.end()) *pos = c;
+    else cams.push_back(c);
+
+    if (std::string err = commitLocked(next); !err.empty()) return err;
+
+    if (wasRunning) stopLocked(original);
+    errors_.erase(original);
+    if (const auto* saved = findLocked(c.name); saved && saved->enabled) startLocked(*saved);
+    camera::logLine("[" + c.name + "] đã lưu cấu hình");
+    return "";
+}
+
+std::string CameraManager::setEnabled(const std::string& name, bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!findLocked(name)) return "không có camera '" + name + "'";
+    if (on && !running_.count(name) && static_cast<int>(running_.size()) >= kMaxRunning)
+        return "đã đủ " + std::to_string(kMaxRunning) + " camera đang chạy, hãy tắt bớt trước";
+
+    camera::AppConfig next = cfg_;
+    for (auto& c : next.cameras)
+        if (c.name == name) c.enabled = on;
+    if (std::string err = commitLocked(next); !err.empty()) return err;
+
+    if (on) {
+        if (!running_.count(name)) startLocked(*findLocked(name));
+    } else {
+        stopLocked(name);
+        errors_.erase(name);
+    }
+    return "";
+}
+
+std::string CameraManager::removeCamera(const std::string& name) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!findLocked(name)) return "không có camera '" + name + "'";
+    camera::AppConfig next = cfg_;
+    next.cameras.erase(std::remove_if(next.cameras.begin(), next.cameras.end(),
+                                      [&](const auto& c) { return c.name == name; }),
+                       next.cameras.end());
+    if (next.cameras.empty()) return "phải còn ít nhất 1 camera trong cấu hình";
+    if (std::string err = commitLocked(next); !err.empty()) return err;
+    stopLocked(name);
+    errors_.erase(name);
+    camera::logLine("[" + name + "] đã xoá khỏi cấu hình");
+    return "";
+}
+
+std::string CameraManager::addModel(const camera::ModelConfig& m) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!validName(m.name)) return kBadName;
+    for (const auto& x : cfg_.models)
+        if (x.name == m.name) return "đã có model tên '" + m.name + "'";
+
+    // Nạp thử ngay: model hỏng / sai loại thì báo lỗi luôn, không ghi vào cấu hình
+    std::unique_ptr<detect::Detector> det;
+    try {
+        det = detect::createDetector(m);
+    } catch (const std::exception& e) {
+        return std::string("nạp model lỗi: ") + e.what();
+    }
+    camera::AppConfig next = cfg_;
+    next.models.push_back(m);
+    if (std::string err = commitLocked(next); !err.empty()) return err;
+    models_[m.name] = std::move(det);
+    camera::logLine("[npu] đã thêm model " + m.name + " (" + m.type + ")");
+    return "";
+}
+
+std::string CameraManager::removeModel(const std::string& name, std::string* path) {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = std::find_if(cfg_.models.begin(), cfg_.models.end(), [&](const auto& m) { return m.name == name; });
+    if (it == cfg_.models.end()) return "không có model '" + name + "'";
+    for (const auto& c : cfg_.cameras)
+        if (c.model == name) return "camera '" + c.name + "' đang dùng model này, đổi model của camera trước";
+
+    const std::string file = it->path;
+    camera::AppConfig next = cfg_;
+    next.models.erase(next.models.begin() + (it - cfg_.models.begin()));
+    if (std::string err = commitLocked(next); !err.empty()) return err;
+    models_.erase(name);
+    if (path) *path = file;
+    camera::logLine("[npu] đã bỏ model " + name);
+    return "";
+}
+
+std::string CameraManager::stateJson() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string j = "{\"maxRunning\":" + std::to_string(kMaxRunning) + ",\"types\":[";
+    bool first = true;
+    for (const auto& t : detect::detectorTypes()) {
+        j += (first ? "" : ",") + jsonStr(t);
+        first = false;
+    }
+
+    j += "],\"models\":[";
+    first = true;
+    for (const auto& m : cfg_.models) {
+        bool used = false;
+        for (const auto& c : cfg_.cameras) used = used || c.model == m.name;
+        std::string classes;
+        for (const auto& cl : m.classes) classes += (classes.empty() ? "" : ",") + jsonStr(cl);
+        j += std::string(first ? "" : ",") + "{\"name\":" + jsonStr(m.name) + ",\"type\":" + jsonStr(m.type) +
+             ",\"path\":" + jsonStr(m.path) + ",\"labels\":" + jsonStr(m.labels) +
+             ",\"conf\":" + jsonNum(m.conf * 100) + ",\"nms\":" + jsonNum(m.nms * 100) +
+             ",\"classes\":[" + classes + "],\"used\":" + jsonBool(used) + "}";
+        first = false;
+    }
+
+    j += "],\"cameras\":[";
+    first = true;
+    for (const auto& c : cfg_.cameras) {
+        auto r = running_.find(c.name);
+        auto e = errors_.find(c.name);
+        j += std::string(first ? "" : ",") + "{\"name\":" + jsonStr(c.name) +
+             ",\"type\":" + jsonStr(c.type == camera::SourceType::Rtsp ? "rtsp" : "usb") +
+             ",\"enabled\":" + jsonBool(c.enabled) + ",\"running\":" + jsonBool(r != running_.end()) +
+             ",\"error\":" + jsonStr(e != errors_.end() ? e->second : "") +
+             ",\"url\":" + jsonStr(c.type == camera::SourceType::Rtsp ? c.url : c.device) +
+             ",\"username\":" + jsonStr(c.username) +
+             ",\"hasPassword\":" + jsonBool(!c.password.empty()) +
+             ",\"passwordEnv\":" + jsonStr(c.passwordEnv) +
+             ",\"codec\":" + jsonStr(c.codec) + ",\"latencyMs\":" + std::to_string(c.latencyMs) +
+             ",\"model\":" + jsonStr(c.model) +
+             ",\"stream\":{\"enabled\":" + jsonBool(c.stream.enabled) +
+             ",\"width\":" + std::to_string(c.stream.width) + ",\"height\":" + std::to_string(c.stream.height) +
+             ",\"fps\":" + std::to_string(c.stream.fps) +
+             ",\"bitrateKbps\":" + std::to_string(c.stream.bitrateKbps) + "}";
+        if (r != running_.end()) {
+            const auto s = r->second->stats();
+            j += ",\"stats\":{\"online\":" + std::string(jsonBool(s.online)) +
+                 ",\"dec\":" + std::to_string(s.dec) + ",\"drop\":" + std::to_string(s.drop) +
+                 ",\"q\":" + std::to_string(s.qMax) + ",\"kbit\":" + std::to_string(s.kbit) +
+                 ",\"reconnects\":" + std::to_string(s.reconnects) + ",\"rgaMs\":" + jsonNum(s.rgaMs) +
+                 ",\"hasNpu\":" + jsonBool(s.hasNpu) + ",\"npuFps\":" + std::to_string(s.npuFps) +
+                 ",\"npuMs\":" + jsonNum(s.npuMs) + ",\"seen\":" + jsonStr(s.seen) +
+                 ",\"hasStream\":" + jsonBool(s.hasStream) + ",\"outFps\":" + std::to_string(s.outFps) +
+                 ",\"outMs\":" + jsonNum(s.outMs) + ",\"outKbit\":" + std::to_string(s.outKbit) +
+                 ",\"streaming\":" + jsonBool(s.streaming) + "}";
+        }
+        j += "}";
+        first = false;
+    }
+    return j + "]}";
+}
+
+}  // namespace app

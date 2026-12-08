@@ -5,15 +5,15 @@
 #include <csignal>
 #include <cstdlib>
 #include <exception>
-#include <map>
 #include <memory>
 #include <string>
 #include <thread>
-#include <vector>
 
+#include "app/camera_manager.hpp"
+#include "app/event_log.hpp"
+#include "app/web_server.hpp"
 #include "camera/camera_config.hpp"
 #include "camera/log.hpp"
-#include "detect/detector.hpp"
 #include "pipeline/camera_pipeline.hpp"
 
 namespace {
@@ -78,59 +78,40 @@ int main(int argc, char* argv[]) {
         opt.preview = false;
     }
 
-    // ---------- 3. Nạp model (mỗi model 1 lần, chỉ model có camera đang bật dùng) ----------
-    // Mỗi camera nhận 1 bản clone() (context riêng, dùng chung trọng số).
-    std::map<std::string, std::unique_ptr<detect::Detector>> models;
-    for (const auto& c : app.cameras) {
-        if (!c.enabled || c.model.empty() || models.count(c.model)) continue;
-        for (const auto& m : app.models) {
-            if (m.name != c.model) continue;
-            try {
-                models[m.name] = detect::createDetector(m);
-            } catch (const std::exception& e) {
-                camera::logLine("[npu] " + std::string(e.what()) + " → các camera dùng model '" +
-                                m.name + "' chạy không nhận diện", true);
-                models[m.name] = nullptr;
-            }
-        }
+    // ---------- 3. Log cũng gửi lên khung log của web ----------
+    // Thứ tự khai báo = thứ tự hủy ngược: web dừng trước, rồi camera, cuối cùng mới tới log
+    app::EventLog events;
+    camera::logSink() = [&events](const std::string& msg, bool error) { events.push(msg, error); };
+
+    // ---------- 4. Chạy các camera đang bật (mỗi model nạp 1 lần, camera dùng bản clone) ----------
+    auto mgr = std::make_unique<app::CameraManager>(path, app, opt);
+    mgr->startEnabled();
+
+    // ---------- 5. Giao diện web (CAM_WEB_PORT, mặc định 8080) ----------
+    const char* portEnv = std::getenv("CAM_WEB_PORT");
+    std::unique_ptr<app::WebServer> web;
+    try {
+        web = std::make_unique<app::WebServer>(*mgr, events, WEB_DIR, MODELS_DIR, portEnv ? std::atoi(portEnv) : 8080);
+    } catch (const std::exception& e) {
+        camera::logLine(std::string("[web] ") + e.what(), true);
     }
 
-    // ---------- 4. Tạo các luồng cho từng camera RTSP đang bật ----------
-    std::vector<std::unique_ptr<pipeline::CameraPipeline>> running;
-    for (const auto& c : app.cameras) {
-        if (!c.enabled) continue;
-        if (c.type != camera::SourceType::Rtsp) {
-            camera::logLine("[" + c.name + "] bỏ qua: chưa hỗ trợ usb");
-            continue;
-        }
-        std::unique_ptr<detect::Detector> det;
-        if (!c.model.empty() && models[c.model]) {
-            try {
-                det = models[c.model]->clone();
-            } catch (const std::exception& e) {
-                camera::logLine("[" + c.name + "] nhận diện lỗi: " + e.what() + " → chạy không nhận diện", true);
-            }
-        }
-        try {
-            running.push_back(std::make_unique<pipeline::CameraPipeline>(
-                c, std::move(det), c.stream.enabled ? app.streamServer + "/" + c.name : "", opt));
-        } catch (const std::exception& e) {
-            camera::logLine("[" + c.name + "] " + e.what(), true);
-        }
-    }
-
-    if (running.empty()) {
-        camera::logLine("không có camera nào chạy được, thoát", true);
+    if (!web && mgr->runningCount() == 0) {
+        camera::logLine("không có camera nào chạy được và không có web, thoát", true);
+        mgr.reset();
+        camera::logSink() = nullptr;
         return 1;
     }
 
-    // ---------- 5. Mỗi giây in thống kê cho tới khi Ctrl+C ----------
+    // ---------- 6. Mỗi giây in thống kê cho tới khi Ctrl+C ----------
     while (!g_stop) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
-        for (auto& r : running) r->tick();
+        mgr->tick();
     }
 
     camera::logLine("đang dừng...");
-    running.clear();   // mỗi CameraPipeline tự dừng các luồng theo đúng thứ tự
+    web.reset();               // không nhận yêu cầu mới nữa
+    mgr.reset();               // mỗi CameraPipeline tự dừng các luồng theo đúng thứ tự
+    camera::logSink() = nullptr;
     return 0;
 }

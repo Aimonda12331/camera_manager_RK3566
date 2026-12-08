@@ -24,6 +24,7 @@ namespace camera {
 
         // --- rtsp ---
         std::string url, username, password;
+        std::string passwordEnv;        // có = mật khẩu lấy từ biến môi trường này (giữ nguyên khi lưu)
         std::string codec = "h265";     // h264 | h265
         int latencyMs = 200;
 
@@ -61,5 +62,8 @@ namespace camera {
     };
 
     AppConfig loadAppConfig(const std::string& path);
+
+    // Ghi cấu hình ra file YAML (dùng khi sửa qua web). Chú thích '#' trong file cũ không giữ lại.
+    void saveAppConfig(const std::string& path, const AppConfig& app);
 
 }   // namespace camera 

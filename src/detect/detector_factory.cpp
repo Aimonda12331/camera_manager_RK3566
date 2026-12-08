@@ -39,4 +39,10 @@ std::unique_ptr<Detector> createDetector(const camera::ModelConfig& cfg) {
     return it->second(cfg);
 }
 
+std::vector<std::string> detectorTypes() {
+    std::vector<std::string> v;
+    for (const auto& kv : makers()) v.push_back(kv.first);
+    return v;
+}
+
 }  // namespace detect

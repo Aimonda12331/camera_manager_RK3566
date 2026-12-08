@@ -1,0 +1,48 @@
+#pragma once
+
+// =============================================================================
+// web_server.hpp - Giao diện web + API cho CameraManager (cpp-httplib, luồng riêng)
+//
+//   GET    /                          trang web (thư mục web/)
+//   GET    /api/state                 cấu hình + số đo các camera (JSON, không có mật khẩu)
+//   GET    /api/events                log trực tiếp (Server-Sent Events)
+//   POST   /api/cameras               thêm / sửa camera (form-data)
+//   POST   /api/cameras/:name/enable  bật      POST /api/cameras/:name/disable  tắt
+//   DELETE /api/cameras/:name         xoá khỏi cấu hình
+//   POST   /api/models                tải model lên (.rknn + file nhãn, form-data)
+//   DELETE /api/models/:name          bỏ model (xoá file nếu nằm trong thư mục models/)
+//
+// Chưa có đăng nhập: ai vào được cổng này đều xem / sửa được cấu hình.
+// =============================================================================
+
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "app/camera_manager.hpp"
+#include "app/event_log.hpp"
+
+namespace httplib { class Server; }
+
+namespace app {
+
+class WebServer {
+public:
+    // Ném lỗi nếu không mở được cổng
+    WebServer(CameraManager& mgr, EventLog& log, std::string webDir, std::string modelsDir, int port);
+    ~WebServer();   // dừng server, chờ luồng
+
+    WebServer(const WebServer&) = delete;
+    WebServer& operator=(const WebServer&) = delete;
+
+private:
+    void routes();
+
+    CameraManager& mgr_;
+    EventLog& log_;
+    const std::string webDir_, modelsDir_;
+    std::unique_ptr<httplib::Server> svr_;
+    std::thread thread_;
+};
+
+}  // namespace app
