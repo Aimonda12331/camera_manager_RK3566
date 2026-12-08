@@ -71,14 +71,15 @@
     <tbody id="modelRows"></tbody>
   </table>
   <form id="formModel">
-    <h4>Tải model mới</h4>
+    <h4 id="modelFormTitle">Tải model mới</h4>
+    <input type="hidden" name="original">
     <div class="row">
       <label>Tên <input name="name" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="fire"></label>
       <label>Loại <select name="type"></select></label>
     </div>
     <div class="row">
-      <label>File .rknn <input name="rknn" type="file" accept=".rknn" required></label>
-      <label>File nhãn (.txt) <input name="labels" type="file" accept=".txt"></label>
+      <label><span id="rknnLabel">File .rknn</span> <input name="rknn" type="file" accept=".rknn" required></label>
+      <label><span id="labelsLabel">File nhãn (.txt)</span> <input name="labels" type="file" accept=".txt"></label>
     </div>
     <div class="row">
       <label>conf <input name="conf" type="number" step="0.05" min="0" max="1" value="0.25"></label>
@@ -87,6 +88,7 @@
     </div>
     <p id="modelError" class="error"></p>
     <div class="actions">
+      <button type="button" id="modelNew" hidden>Thôi sửa</button>
       <span class="grow"></span>
       <button type="button" id="modelClose">Đóng</button>
       <button type="submit" class="primary" id="modelUpload">Tải lên và nạp thử</button>

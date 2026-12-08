@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 
 #include "app/json_util.hpp"
 #include "camera/log.hpp"
@@ -34,9 +35,10 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
 
 }  // namespace
 
-CameraManager::CameraManager(std::string configPath, camera::AppConfig cfg,
+CameraManager::CameraManager(std::string configPath, std::string modelsPath, camera::AppConfig cfg,
                              pipeline::CameraPipeline::Options opt)
-    : path_(std::move(configPath)), cfg_(std::move(cfg)), opt_(std::move(opt)) {}
+    : path_(std::move(configPath)), modelsPath_(std::move(modelsPath)), cfg_(std::move(cfg)),
+      opt_(std::move(opt)) {}
 
 CameraManager::~CameraManager() {
     std::lock_guard<std::mutex> lk(mu_);
@@ -124,24 +126,30 @@ void CameraManager::stopLocked(const std::string& name) {
     camera::logLine("[" + name + "] đã tắt");
 }
 
-// Ghi file tạm → đọc lại để kiểm tra → hợp lệ thì thay file thật (bản cũ → .bak)
-std::string CameraManager::commitLocked(const camera::AppConfig& next) {
-    const std::string tmp = path_ + ".tmp";
+// Ghi file tạm (cameras.yaml hoặc models.yaml) → đọc lại cả cấu hình để kiểm tra
+// → hợp lệ thì thay file thật (bản cũ → .bak)
+std::string CameraManager::commitLocked(const camera::AppConfig& next, bool modelsChanged) {
+    const std::string& file = modelsChanged ? modelsPath_ : path_;
+    const std::string tmp = file + ".tmp";
     camera::AppConfig loaded;
     try {
-        camera::saveAppConfig(tmp, next);
+        if (modelsChanged) camera::saveModels(tmp, next.models);
+        else camera::saveAppConfig(tmp, next);
         struct stat st {};
-        if (::stat(path_.c_str(), &st) == 0) ::chmod(tmp.c_str(), st.st_mode & 0777);   // giữ quyền file cũ
-        loaded = camera::loadAppConfig(tmp);
+        if (::stat(file.c_str(), &st) == 0) ::chmod(tmp.c_str(), st.st_mode & 0777);   // giữ quyền file cũ
+        loaded = modelsChanged ? camera::loadAppConfig(path_, tmp) : camera::loadAppConfig(tmp, modelsPath_);
     } catch (const std::exception& e) {
         std::remove(tmp.c_str());
         std::string msg = e.what();
         replaceAll(msg, tmp, "cấu hình");
         return msg;
     }
-    std::remove((path_ + ".bak").c_str());
-    if (std::rename(path_.c_str(), (path_ + ".bak").c_str()) != 0 || std::rename(tmp.c_str(), path_.c_str()) != 0)
-        return "không thay được file " + path_;
+    struct stat st {};
+    const bool existed = ::stat(file.c_str(), &st) == 0;   // models.yaml có thể chưa có
+    std::remove((file + ".bak").c_str());
+    if ((existed && std::rename(file.c_str(), (file + ".bak").c_str()) != 0) ||
+        std::rename(tmp.c_str(), file.c_str()) != 0)
+        return "không thay được file " + file;
     cfg_ = std::move(loaded);
     return "";
 }
@@ -170,7 +178,7 @@ std::string CameraManager::saveCamera(const std::string& original, camera::Camer
     if (pos != cams.end()) *pos = c;
     else cams.push_back(c);
 
-    if (std::string err = commitLocked(next); !err.empty()) return err;
+    if (std::string err = commitLocked(next, false); !err.empty()) return err;
 
     if (wasRunning) stopLocked(original);
     errors_.erase(original);
@@ -188,7 +196,7 @@ std::string CameraManager::setEnabled(const std::string& name, bool on) {
     camera::AppConfig next = cfg_;
     for (auto& c : next.cameras)
         if (c.name == name) c.enabled = on;
-    if (std::string err = commitLocked(next); !err.empty()) return err;
+    if (std::string err = commitLocked(next, false); !err.empty()) return err;
 
     if (on) {
         if (!running_.count(name)) startLocked(*findLocked(name));
@@ -207,7 +215,7 @@ std::string CameraManager::removeCamera(const std::string& name) {
                                       [&](const auto& c) { return c.name == name; }),
                        next.cameras.end());
     if (next.cameras.empty()) return "phải còn ít nhất 1 camera trong cấu hình";
-    if (std::string err = commitLocked(next); !err.empty()) return err;
+    if (std::string err = commitLocked(next, false); !err.empty()) return err;
     stopLocked(name);
     errors_.erase(name);
     camera::logLine("[" + name + "] đã xoá khỏi cấu hình");
@@ -229,31 +237,70 @@ std::string CameraManager::addModel(const camera::ModelConfig& m) {
     }
     camera::AppConfig next = cfg_;
     next.models.push_back(m);
-    if (std::string err = commitLocked(next); !err.empty()) return err;
+    if (std::string err = commitLocked(next, true); !err.empty()) return err;
     models_[m.name] = std::move(det);
     camera::logLine("[npu] đã thêm model " + m.name + " (" + m.type + ")");
     return "";
 }
 
-std::string CameraManager::removeModel(const std::string& name, std::string* path) {
+std::string CameraManager::updateModel(camera::ModelConfig m, std::vector<std::string>* oldFiles) {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = std::find_if(cfg_.models.begin(), cfg_.models.end(), [&](const auto& x) { return x.name == m.name; });
+    if (it == cfg_.models.end()) return "không có model '" + m.name + "'";
+    if (m.path.empty()) m.path = it->path;        // không tải file mới = giữ file cũ
+    if (m.labels.empty()) m.labels = it->labels;
+
+    std::unique_ptr<detect::Detector> det;   // nạp thử cấu hình mới, lỗi thì giữ nguyên cái cũ
+    try {
+        det = detect::createDetector(m);
+    } catch (const std::exception& e) {
+        return std::string("nạp model lỗi: ") + e.what();
+    }
+    const camera::ModelConfig old = *it;
+    camera::AppConfig next = cfg_;
+    next.models[it - cfg_.models.begin()] = m;
+    if (std::string err = commitLocked(next, true); !err.empty()) return err;
+
+    // Camera đang dùng model này: dừng → thay model gốc → chạy lại (bản clone phải hủy trước model gốc)
+    std::vector<std::string> users;
+    for (const auto& c : cfg_.cameras)
+        if (c.model == m.name && running_.count(c.name)) users.push_back(c.name);
+    for (const auto& n : users) stopLocked(n);
+    models_[m.name] = std::move(det);
+    for (const auto& n : users) startLocked(*findLocked(n));
+
+    if (oldFiles) {
+        if (old.path != m.path) oldFiles->push_back(old.path);
+        if (!old.labels.empty() && old.labels != m.labels) oldFiles->push_back(old.labels);
+    }
+    camera::logLine("[npu] đã sửa model " + m.name);
+    return "";
+}
+
+std::string CameraManager::removeModel(const std::string& name, std::vector<std::string>* oldFiles) {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = std::find_if(cfg_.models.begin(), cfg_.models.end(), [&](const auto& m) { return m.name == name; });
     if (it == cfg_.models.end()) return "không có model '" + name + "'";
     for (const auto& c : cfg_.cameras)
         if (c.model == name) return "camera '" + c.name + "' đang dùng model này, đổi model của camera trước";
 
-    const std::string file = it->path;
+    const camera::ModelConfig old = *it;
     camera::AppConfig next = cfg_;
     next.models.erase(next.models.begin() + (it - cfg_.models.begin()));
-    if (std::string err = commitLocked(next); !err.empty()) return err;
+    if (std::string err = commitLocked(next, true); !err.empty()) return err;
     models_.erase(name);
-    if (path) *path = file;
+    if (oldFiles) {
+        oldFiles->push_back(old.path);
+        if (!old.labels.empty()) oldFiles->push_back(old.labels);
+    }
     camera::logLine("[npu] đã bỏ model " + name);
     return "";
 }
 
 std::string CameraManager::stateJson() const {
     std::lock_guard<std::mutex> lk(mu_);
+    const std::string dir = std::filesystem::path(modelsPath_).parent_path().string() + "/";
+    auto shortPath = [&](const std::string& p) { return p.rfind(dir, 0) == 0 ? p.substr(dir.size()) : p; };
     std::string j = "{\"maxRunning\":" + std::to_string(kMaxRunning) + ",\"types\":[";
     bool first = true;
     for (const auto& t : detect::detectorTypes()) {
@@ -269,7 +316,7 @@ std::string CameraManager::stateJson() const {
         std::string classes;
         for (const auto& cl : m.classes) classes += (classes.empty() ? "" : ",") + jsonStr(cl);
         j += std::string(first ? "" : ",") + "{\"name\":" + jsonStr(m.name) + ",\"type\":" + jsonStr(m.type) +
-             ",\"path\":" + jsonStr(m.path) + ",\"labels\":" + jsonStr(m.labels) +
+             ",\"path\":" + jsonStr(shortPath(m.path)) + ",\"labels\":" + jsonStr(shortPath(m.labels)) +
              ",\"conf\":" + jsonNum(m.conf * 100) + ",\"nms\":" + jsonNum(m.nms * 100) +
              ",\"classes\":[" + classes + "],\"used\":" + jsonBool(used) + "}";
         first = false;

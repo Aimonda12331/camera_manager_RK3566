@@ -6,7 +6,7 @@
 //   web (luồng HTTP) ──saveCamera / setEnabled / addModel ...──┐
 //   main (mỗi giây)  ──tick()─────────────────────────────────┤  một mutex
 //                                                               ▼
-//                      AppConfig ⇄ cameras.yaml     running_: tên → CameraPipeline
+//          AppConfig ⇄ cameras.yaml + models/models.yaml     running_: tên → CameraPipeline
 //
 // Mọi thay đổi đi theo cùng một đường: tạo cấu hình mới → ghi file tạm → đọc lại
 // bằng loadAppConfig() (kiểm tra y như lúc khởi động) → hợp lệ mới thay file thật
@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "camera/camera_config.hpp"
 #include "detect/detector.hpp"
@@ -29,7 +30,8 @@ class CameraManager {
 public:
     static constexpr int kMaxRunning = 2;
 
-    CameraManager(std::string configPath, camera::AppConfig cfg, pipeline::CameraPipeline::Options opt);
+    CameraManager(std::string configPath, std::string modelsPath, camera::AppConfig cfg,
+                  pipeline::CameraPipeline::Options opt);
     ~CameraManager();   // dừng mọi camera
 
     CameraManager(const CameraManager&) = delete;
@@ -45,18 +47,23 @@ public:
     std::string saveCamera(const std::string& original, camera::CameraConfig c, bool keepPassword);
     std::string setEnabled(const std::string& name, bool on);
     std::string removeCamera(const std::string& name);
-    std::string addModel(const camera::ModelConfig& m);   // file đã nằm sẵn ở m.path
-    std::string removeModel(const std::string& name, std::string* path);   // path: file .rknn đã bỏ
+    // Model: file .rknn / nhãn đã nằm sẵn ở m.path / m.labels. Nạp thử lên NPU trước khi nhận.
+    // oldFiles: các file model cũ không còn dùng nữa (web xoá nếu nằm trong models/).
+    std::string addModel(const camera::ModelConfig& m);
+    // Sửa model cùng tên. m.path / m.labels rỗng = giữ file cũ. Camera đang dùng model tự chạy lại.
+    std::string updateModel(camera::ModelConfig m, std::vector<std::string>* oldFiles);
+    std::string removeModel(const std::string& name, std::vector<std::string>* oldFiles);
 
 private:
-    std::string commitLocked(const camera::AppConfig& next);
+    std::string commitLocked(const camera::AppConfig& next, bool modelsChanged);
     void startLocked(const camera::CameraConfig& c);
     void stopLocked(const std::string& name);
     detect::Detector* modelLocked(const std::string& name);
     const camera::CameraConfig* findLocked(const std::string& name) const;
 
     mutable std::mutex mu_;
-    const std::string path_;
+    const std::string path_;         // cameras.yaml
+    const std::string modelsPath_;   // models/models.yaml
     camera::AppConfig cfg_;
     const pipeline::CameraPipeline::Options opt_;
 

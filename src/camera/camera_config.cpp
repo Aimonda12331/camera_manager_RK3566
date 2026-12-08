@@ -5,8 +5,8 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <initializer_list>
-#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -190,16 +190,32 @@ std::string CameraConfig::maskedUrl() const {   // dùng khi in log, không lộ
 
 // ================= Hàm chính =================
 
-AppConfig loadAppConfig(const std::string& path) {
-    YAML::Node root;
+namespace {
+
+YAML::Node loadYaml(const std::string& path) {
     try {
-        root = YAML::LoadFile(path);
+        return YAML::LoadFile(path);
     } catch (const YAML::BadFile&) {
         throw std::runtime_error("không mở được file: " + path);
     } catch (const YAML::ParserException& e) {   // sai cú pháp YAML (thụt lề, dấu :)
         throw std::runtime_error(path + ": lỗi cú pháp YAML, dòng " +
                                  std::to_string(e.mark.line + 1) + ": " + e.msg);
     }
+}
+
+// Đường dẫn tương đối trong models.yaml → tính từ thư mục chứa models.yaml
+std::string resolve(const std::filesystem::path& dir, const std::string& p) {
+    if (p.empty() || std::filesystem::path(p).is_absolute()) return p;
+    return (dir / p).lexically_normal().string();
+}
+
+}  // namespace
+
+AppConfig loadAppConfig(const std::string& path, const std::string& modelsPath) {
+    const YAML::Node root = loadYaml(path);
+    if (const YAML::Node old = root["models"])
+        throw std::runtime_error(path + ", dòng " + std::to_string(old.Mark().line + 1) +
+                                 ": mục 'models' đã chuyển sang file " + modelsPath);
 
     AppConfig app;
     app.streamServer = opt<std::string>(root, "stream_server", app.streamServer);
@@ -208,21 +224,26 @@ AppConfig loadAppConfig(const std::string& path) {
                                  ": 'stream_server' phải bắt đầu bằng rtsp://");
     while (!app.streamServer.empty() && app.streamServer.back() == '/') app.streamServer.pop_back();
 
-    // ---------- Mục 'models' (không bắt buộc) ----------
-    std::map<std::string, int> modelLine;   // tên model → dòng khai báo
-    if (const YAML::Node ml = root["models"]) {
-        if (!ml.IsSequence())
-            throw std::runtime_error(path + ", dòng " + std::to_string(ml.Mark().line + 1) +
+    // ---------- File models.yaml (chưa có file = chưa có model) ----------
+    std::set<std::string> modelNames;
+    if (std::filesystem::exists(modelsPath)) {
+        const YAML::Node mroot = loadYaml(modelsPath);
+        const YAML::Node ml = mroot["models"];
+        if (ml && !ml.IsSequence())
+            throw std::runtime_error(modelsPath + ", dòng " + std::to_string(ml.Mark().line + 1) +
                                      ": 'models' phải là danh sách (mỗi model bắt đầu bằng -)");
-        for (std::size_t i = 0; i < ml.size(); ++i) {
+        const std::filesystem::path dir = std::filesystem::path(modelsPath).parent_path();
+        for (std::size_t i = 0; ml && i < ml.size(); ++i) {
             ModelConfig m;
             try {
                 m = parseModel(ml[i]);
             } catch (const std::runtime_error& e) {
-                throw std::runtime_error(path + ", model #" + std::to_string(i + 1) + ", " + e.what());
+                throw std::runtime_error(modelsPath + ", model #" + std::to_string(i + 1) + ", " + e.what());
             }
-            if (!modelLine.emplace(m.name, ml[i].Mark().line + 1).second)
-                throw std::runtime_error(path + ": trùng tên model '" + m.name + "'");
+            if (!modelNames.insert(m.name).second)
+                throw std::runtime_error(modelsPath + ": trùng tên model '" + m.name + "'");
+            m.path = resolve(dir, m.path);
+            m.labels = resolve(dir, m.labels);
             app.models.push_back(std::move(m));
         }
     }
@@ -240,9 +261,9 @@ AppConfig loadAppConfig(const std::string& path) {
         CameraConfig c;
         try {
             c = parseCamera(list[i]);
-            // camera chọn model phải có trong mục 'models'
-            if (!c.model.empty() && !modelLine.count(c.model))
-                fail(list[i]["model"], "model '" + c.model + "' chưa khai báo trong mục 'models'");
+            // camera chọn model phải có trong models.yaml
+            if (!c.model.empty() && !modelNames.count(c.model))
+                fail(list[i]["model"], "model '" + c.model + "' chưa có trong " + modelsPath);
         } catch (const std::runtime_error& e) {
             // thêm tên file + số thứ tự camera cho dễ tìm
             throw std::runtime_error(path + ", camera #" + std::to_string(i + 1) + ", " + e.what());
@@ -259,26 +280,23 @@ AppConfig loadAppConfig(const std::string& path) {
     return app;
 }
 
+namespace {
+
+void writeText(const std::string& path, const char* text) {
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) throw std::runtime_error("không ghi được file: " + path);
+    const bool ok = std::fputs(text, f) >= 0 && std::fputs("\n", f) >= 0;
+    if (std::fclose(f) != 0 || !ok) throw std::runtime_error("ghi file lỗi: " + path);
+}
+
+}  // namespace
+
 // Ghi đúng các trường loadAppConfig() đọc, để đọc lại cho ra cùng cấu hình
 void saveAppConfig(const std::string& path, const AppConfig& app) {
     YAML::Emitter out;
     out.SetFloatPrecision(4);   // 0.45f → "0.45" thay vì "0.449999988"
     out << YAML::BeginMap;
     out << YAML::Key << "stream_server" << YAML::Value << app.streamServer;
-
-    out << YAML::Key << "models" << YAML::Value << YAML::BeginSeq;
-    for (const auto& m : app.models) {
-        out << YAML::BeginMap;
-        out << YAML::Key << "name" << YAML::Value << m.name;
-        out << YAML::Key << "type" << YAML::Value << m.type;
-        out << YAML::Key << "path" << YAML::Value << m.path;
-        if (!m.labels.empty()) out << YAML::Key << "labels" << YAML::Value << m.labels;
-        out << YAML::Key << "conf" << YAML::Value << m.conf;
-        out << YAML::Key << "nms" << YAML::Value << m.nms;
-        if (!m.classes.empty()) out << YAML::Key << "classes" << YAML::Value << YAML::Flow << m.classes;
-        out << YAML::EndMap;
-    }
-    out << YAML::EndSeq;
 
     out << YAML::Key << "cameras" << YAML::Value << YAML::BeginSeq;
     for (const auto& c : app.cameras) {
@@ -315,11 +333,31 @@ void saveAppConfig(const std::string& path, const AppConfig& app) {
     }
     out << YAML::EndSeq;
     out << YAML::EndMap;
+    writeText(path, out.c_str());
+}
 
-    FILE* f = std::fopen(path.c_str(), "w");
-    if (!f) throw std::runtime_error("không ghi được file: " + path);
-    const bool ok = std::fputs(out.c_str(), f) >= 0 && std::fputs("\n", f) >= 0;
-    if (std::fclose(f) != 0 || !ok) throw std::runtime_error("ghi file lỗi: " + path);
+void saveModels(const std::string& modelsPath, const std::vector<ModelConfig>& models) {
+    const std::filesystem::path dir = std::filesystem::path(modelsPath).parent_path().lexically_normal();
+    auto rel = [&](const std::string& p) {   // file nằm ngay trong thư mục models → chỉ ghi tên file
+        const std::filesystem::path f = std::filesystem::path(p).lexically_normal();
+        return f.parent_path() == dir ? f.filename().string() : p;
+    };
+    YAML::Emitter out;
+    out.SetFloatPrecision(4);   // 0.45f → "0.45" thay vì "0.449999988"
+    out << YAML::BeginMap << YAML::Key << "models" << YAML::Value << YAML::BeginSeq;
+    for (const auto& m : models) {
+        out << YAML::BeginMap;
+        out << YAML::Key << "name" << YAML::Value << m.name;
+        out << YAML::Key << "type" << YAML::Value << m.type;
+        out << YAML::Key << "path" << YAML::Value << rel(m.path);
+        if (!m.labels.empty()) out << YAML::Key << "labels" << YAML::Value << rel(m.labels);
+        out << YAML::Key << "conf" << YAML::Value << m.conf;
+        out << YAML::Key << "nms" << YAML::Value << m.nms;
+        if (!m.classes.empty()) out << YAML::Key << "classes" << YAML::Value << YAML::Flow << m.classes;
+        out << YAML::EndMap;
+    }
+    out << YAML::EndSeq << YAML::EndMap;
+    writeText(modelsPath, out.c_str());
 }
 
 }  // namespace camera

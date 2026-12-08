@@ -151,11 +151,13 @@ void WebServer::routes() {
         reply(res, mgr_.removeCamera(req.path_params.at("name")));
     });
 
-    // Tải model: lưu vào models/<tên>.rknn (+ <tên>.txt), nạp thử, lỗi thì xoá file
+    // Thêm / sửa model (original = tên model đang sửa). File tải lên lưu vào models/,
+    // nạp thử lên NPU; lỗi thì xoá file vừa ghi, thành công thì xoá file cũ không còn dùng.
     s.Post("/api/models", [this](const httplib::Request& req, httplib::Response& res) {
+        const std::string original = field(req, "original");
         camera::ModelConfig m;
         try {
-            m.name = field(req, "name");
+            m.name = original.empty() ? field(req, "name") : original;   // sửa: không đổi tên
             m.type = field(req, "type");
             m.conf = floatField(req, "conf", 0.25f);
             m.nms = floatField(req, "nms", 0.45f);
@@ -173,42 +175,51 @@ void WebServer::routes() {
             a = b + 1;
         }
 
-        if (!req.has_file("rknn") || req.get_file_value("rknn").content.empty())
-            return reply(res, "chưa chọn file .rknn");
+        auto has = [&](const char* key) { return req.has_file(key) && !req.get_file_value(key).content.empty(); };
+        if (original.empty() && !has("rknn")) return reply(res, "chưa chọn file .rknn");
         if (m.name.empty() || m.name.find('/') != std::string::npos || m.name.find("..") != std::string::npos)
             return reply(res, "tên model không hợp lệ");
 
         std::error_code ec;
         std::filesystem::create_directories(modelsDir_, ec);
-        m.path = modelsDir_ + "/" + m.name + ".rknn";
-        if (std::filesystem::exists(m.path)) return reply(res, "đã có file " + m.path);
-        if (!writeFile(m.path, req.get_file_value("rknn").content)) return reply(res, "không ghi được " + m.path);
-        if (req.has_file("labels") && !req.get_file_value("labels").content.empty()) {
-            m.labels = modelsDir_ + "/" + m.name + ".txt";
-            if (!writeFile(m.labels, req.get_file_value("labels").content)) {
-                std::remove(m.path.c_str());
-                return reply(res, "không ghi được " + m.labels);
-            }
+        std::vector<std::string> written;
+        auto store = [&](const char* key, const char* ext, std::string& dst) {
+            if (!has(key)) return true;
+            dst = freshPath(m.name, ext);
+            if (!writeFile(dst, req.get_file_value(key).content)) return false;
+            written.push_back(dst);
+            return true;
+        };
+        if (!store("rknn", ".rknn", m.path) || !store("labels", ".txt", m.labels)) {
+            removeFiles(written);
+            return reply(res, "không ghi được file vào " + modelsDir_);
         }
-        const std::string err = mgr_.addModel(m);
-        if (!err.empty()) {
-            std::remove(m.path.c_str());
-            if (!m.labels.empty()) std::remove(m.labels.c_str());
-        }
+
+        std::vector<std::string> old;
+        const std::string err = original.empty() ? mgr_.addModel(m) : mgr_.updateModel(m, &old);
+        removeFiles(err.empty() ? old : written);
         reply(res, err);
     });
 
     s.Delete("/api/models/:name", [this](const httplib::Request& req, httplib::Response& res) {
-        const std::string name = req.path_params.at("name");
-        std::string path;
-        const std::string err = mgr_.removeModel(name, &path);
-        // Chỉ xoá file do web tải lên (nằm trong models/), không đụng model ở chỗ khác
-        if (err.empty() && path.rfind(modelsDir_ + "/", 0) == 0) {
-            std::remove(path.c_str());
-            std::remove((modelsDir_ + "/" + name + ".txt").c_str());
-        }
+        std::vector<std::string> old;
+        const std::string err = mgr_.removeModel(req.path_params.at("name"), &old);
+        removeFiles(old);
         reply(res, err);
     });
+}
+
+// models/<tên><đuôi>; đã có (vd đang thay file cũ) thì <tên>-1<đuôi>, <tên>-2<đuôi>...
+std::string WebServer::freshPath(const std::string& name, const char* ext) const {
+    std::string p = modelsDir_ + "/" + name + ext;
+    for (int i = 1; std::filesystem::exists(p); ++i) p = modelsDir_ + "/" + name + "-" + std::to_string(i) + ext;
+    return p;
+}
+
+// Chỉ xoá file nằm trong models/, không đụng file model ở chỗ khác
+void WebServer::removeFiles(const std::vector<std::string>& files) const {
+    for (const auto& f : files)
+        if (f.rfind(modelsDir_ + "/", 0) == 0) std::remove(f.c_str());
 }
 
 }  // namespace app

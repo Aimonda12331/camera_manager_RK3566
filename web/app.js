@@ -263,7 +263,7 @@ function renderModels() {
   rows.replaceChildren();
   for (const m of state.models) {
     const tr = document.createElement('tr');
-    const cells = [m.name, m.type, m.path, `conf ${m.conf}%  nms ${m.nms}%` +
+    const cells = [m.name, m.type, m.path + (m.labels ? ` + ${m.labels}` : ''), `conf ${m.conf}%  nms ${m.nms}%` +
                    (m.classes.length ? `  lớp: ${m.classes.join(', ')}` : '')];
     cells.forEach((v, i) => {
       const td = document.createElement('td');
@@ -272,9 +272,17 @@ function renderModels() {
       tr.appendChild(td);
     });
     const td = document.createElement('td');
+    td.className = 'nowrap';
+    const edit = document.createElement('button');
+    edit.className = 'small';
+    edit.textContent = 'Sửa';
+    edit.onclick = () => editModel(m);
+    td.appendChild(edit);
     if (m.used) {
-      td.textContent = 'đang dùng';
-      td.className = 'muted';
+      const note = document.createElement('span');
+      note.textContent = ' đang dùng';
+      note.className = 'muted';
+      td.appendChild(note);
     } else {
       const del = document.createElement('button');
       del.className = 'small danger';
@@ -289,7 +297,7 @@ function renderModels() {
           $('modelError').textContent = err.message;
         }
       };
-      td.appendChild(del);
+      td.append(' ', del);
     }
     tr.appendChild(td);
     rows.appendChild(tr);
@@ -299,11 +307,37 @@ function renderModels() {
     type.replaceChildren(...state.types.map((t) => new Option(t, t)));
 }
 
-$('btnModels').onclick = () => {
+// Cùng một form cho thêm và sửa: có 'original' = đang sửa model đó (không đổi tên,
+// không chọn file = giữ file cũ)
+function editModel(m) {
+  const f = $('formModel');
+  const el = (n) => f.elements.namedItem(n);
+  f.reset();
+  el('original').value = m ? m.name : '';
+  el('name').value = m ? m.name : '';
+  el('name').readOnly = !!m;
+  el('rknn').required = !m;
+  if (m) {
+    el('type').value = m.type;
+    el('conf').value = m.conf / 100;
+    el('nms').value = m.nms / 100;
+    el('classes').value = m.classes.join(', ');
+  }
+  $('modelFormTitle').textContent = m ? `Sửa model ${m.name}` : 'Tải model mới';
+  $('rknnLabel').textContent = m ? 'Thay file .rknn (trống = giữ)' : 'File .rknn';
+  $('labelsLabel').textContent = m ? 'Thay file nhãn (trống = giữ)' : 'File nhãn (.txt)';
+  $('modelUpload').textContent = m ? 'Lưu và nạp thử' : 'Tải lên và nạp thử';
+  $('modelNew').hidden = !m;
   $('modelError').textContent = '';
+  if (m) el('name').scrollIntoView({ block: 'nearest' });
+}
+
+$('btnModels').onclick = () => {
   renderModels();
+  editModel(null);
   $('dlgModels').showModal();
 };
+$('modelNew').onclick = () => editModel(null);
 $('modelClose').onclick = () => $('dlgModels').close();
 
 $('formModel').onsubmit = async (e) => {
@@ -312,11 +346,12 @@ $('formModel').onsubmit = async (e) => {
   btn.disabled = true;
   $('modelError').textContent = 'Đang tải lên và nạp thử lên NPU...';
   try {
+    const editing = e.target.elements.namedItem('original').value;
     await api('POST', '/api/models', new FormData(e.target));
-    e.target.reset();
-    $('modelError').textContent = 'Đã thêm model';
     await refresh();
     renderModels();
+    editModel(null);
+    $('modelError').textContent = editing ? `Đã lưu model ${editing}` : 'Đã thêm model';
   } catch (err) {
     $('modelError').textContent = err.message;
   } finally {

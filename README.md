@@ -139,26 +139,12 @@ Các thành phần:
 - **`createDetector(cfg)`** (factory): bảng `"yolov5" → Yolov5Detector`. Thêm model mới chỉ cần:
   1. Viết 1 file `xxx_detector.cpp` (lớp con của `Detector`, chỉ phần giải output).
   2. Thêm 1 dòng đăng ký `"xxx"` vào factory.
-  3. Khai báo trong `cameras.yaml`.
+  3. Thêm model qua web (Quản lý model) hoặc khai báo trong `models/models.yaml`.
 - **`DetectWorker`**: luồng NPU riêng. Luồng giải mã đặt ảnh vào **ô chứa khung mới nhất** (ghi đè ảnh cũ);
   NPU chậm thì chỉ bỏ ảnh đã giải mã, không mất GOP.
 
-Cấu hình: khai báo model một lần, camera chọn model theo tên. Không có `model` thì camera đó không nhận diện.
-
-```yaml
-models:
-  - name: coco
-    type: yolov5                  # yolov5 | (sau) yolov8 | ssd ...
-    path: /opt/rknn_yolov5_demo/model/RK356X/yolov5s-640-640.rknn
-    labels: /opt/rknn_yolov5_demo/model/coco_80_labels_list.txt
-    conf: 0.25                    # ngưỡng điểm
-    nms: 0.45                     # ngưỡng NMS
-
-cameras:
-  - name: tapo_c222
-    # ... như cũ ...
-    model: coco                   # bỏ trống = không nhận diện
-```
+Cấu hình: khai báo model một lần trong `models/models.yaml`, camera (trong `cameras.yaml`) chọn model
+theo tên. Không có `model` thì camera đó không nhận diện. Xem mục "Thư mục model" bên dưới.
 
 Lưu ý: RK3566 chỉ có **1 nhân NPU**. Nhiều camera dùng chung 1 model thì tạo context bằng
 `rknn_dup_context` (dùng chung trọng số, không nạp lại file). Tổng fps NPU (khoảng 18 fps với YOLOv5s) chia cho các camera.
@@ -321,15 +307,6 @@ Lưu ý:
 ```yaml
 stream_server: rtsp://127.0.0.1:8554   # RTSP server nhận luồng phát lại (mặc định như này)
 
-models:                           # không bắt buộc
-  - name: coco                    # tên để camera chọn
-    type: yolov5                  # loại model (hiện có: yolov5)
-    path: /opt/rknn_yolov5_demo/model/RK356X/yolov5s-640-640.rknn
-    labels: /opt/rknn_yolov5_demo/model/coco_80_labels_list.txt   # mỗi dòng 1 lớp
-    conf: 0.25                    # ngưỡng điểm 0..1
-    nms: 0.45                     # ngưỡng NMS 0..1
-    # classes: [person, car]      # chỉ giữ các lớp này (tên trong file nhãn), bỏ dòng = tất cả
-
 cameras:
   - name: tapo_c222
     type: rtsp                    # rtsp | usb (mặc định rtsp)
@@ -339,7 +316,7 @@ cameras:
     # password_env: CAM1_PASS     # hoặc lấy từ biến môi trường
     codec: h265                   # h264 | h265
     latency_ms: 200               # 0..5000
-    model: coco                   # bỏ trống = không nhận diện
+    model: coco                   # tên model trong models/models.yaml, bỏ trống = không nhận diện
     stream:                       # phát lên <stream_server>/<tên camera> (bỏ mục này = không phát)
       width: 1280                 # 160..3840, số chẵn (khác tỉ lệ camera thì có viền đen)
       height: 720                 # 120..2160, số chẵn
@@ -370,7 +347,7 @@ Khi chia sẻ, hãy tạo một file mẫu `config/cameras.example.yaml` dùng m
 | Trong danh sách cho phép | `type: ip` → lỗi (chỉ nhận rtsp, usb) |
 | Hợp lệ | URL phải bắt đầu bằng `rtsp://` và không chứa `user:pass@` |
 | Không trùng | Hai camera cùng `name`, hai model cùng `name`, hoặc hai camera USB cùng `device` |
-| Tham chiếu | `model: coc` mà không có model `coc` trong mục `models` → lỗi |
+| Tham chiếu | `model: coc` mà không có model `coc` trong `models/models.yaml` → lỗi |
 | Lớp lọc | `classes` có tên không nằm trong file nhãn → lỗi khi nạp model; có `classes` mà thiếu `labels` → lỗi config |
 
 Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng**, ví dụ:
@@ -669,8 +646,8 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 - **Cách sửa cấu hình:** ghi ra `cameras.yaml.tmp` → đọc lại bằng `loadAppConfig()` (kiểm tra y như lúc
   khởi động) → hợp lệ mới thay `cameras.yaml`, bản cũ chép sang `cameras.yaml.bak`. Chỉ camera bị đổi
   khởi động lại. **Chú thích `#` trong file sẽ mất** khi web ghi lại.
-- **Model tải lên** lưu vào `models/<tên>.rknn` (+ `<tên>.txt`), nạp thử lên NPU trước khi nhận.
-  Model đang có camera dùng thì không bỏ được.
+- **Model** (nút "Quản lý model"): thêm, sửa, bỏ. Mọi thứ nằm trong thư mục `models/` của chương trình,
+  xem mục "Thư mục model" bên dưới.
 
 | Thành phần | File |
 |---|---|
@@ -687,7 +664,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
 | `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
 | `DELETE /api/cameras/<tên>` | xoá khỏi cấu hình |
-| `POST /api/models` | tải `.rknn` + nhãn (form-data) |
+| `POST /api/models` | thêm / sửa model (form-data; `original` = tên đang sửa; không gửi file = giữ file cũ) |
 | `DELETE /api/models/<tên>` | bỏ model |
 
 Kết quả thử (camera Tapo thật; các bài thử ghi cấu hình chạy trên **bản sao** của `cameras.yaml`):
@@ -704,6 +681,18 @@ Kết quả thử (camera Tapo thật; các bài thử ghi cấu hình chạy tr
 | Bỏ model đang dùng | Từ chối; đổi model của camera rồi bỏ thì xoá cả file |
 | `/api/state` | Không có mật khẩu |
 
+Thử phần thêm / sửa / bỏ model (bản sao cấu hình, 1 camera giả dùng model `coco`):
+
+| Tình huống | Kết quả |
+|---|---|
+| Sửa ngưỡng + lớp, không gửi file | `models.yaml` đổi, file giữ nguyên, camera dùng model tự tắt → bật lại |
+| Sửa kèm file `.rknn` + nhãn mới | File mới `coco-1.rknn`, `coco-1.txt`; file cũ bị xoá |
+| Sửa kèm file `.rknn` hỏng | Từ chối "rknn_init lỗi -6", file hỏng bị xoá, cấu hình không đổi |
+| `conf` = 2 / model không có | Từ chối kèm lý do |
+| Gửi tên khác khi sửa | Bỏ qua, tên giữ nguyên (không đổi tên model) |
+| `cameras.yaml` còn mục `models` | Không chạy, báo "mục 'models' đã chuyển sang file .../models/models.yaml" |
+| Chưa có `models.yaml` | Coi như chưa có model; camera chọn model thì báo tên model chưa có |
+
 Còn thiếu / cần biết:
 
 - **Chưa có đăng nhập (bước G)**: ai vào được cổng 8080 đều xem và sửa được cấu hình. Chỉ dùng trong LAN
@@ -715,6 +704,38 @@ Còn thiếu / cần biết:
 - 2 camera 2K@25 làm luồng giải mã sát giới hạn: nên đặt camera **20 fps** khi chạy 2 camera.
 - `cameras.yaml` đang có quyền `644` dù chứa mật khẩu; web giữ nguyên quyền cũ khi ghi. Nên `chmod 600`.
 
+### Thư mục model `models/`
+
+Model nằm hết trong thư mục `models/` của chương trình (không nằm trong git, giống `cameras.yaml`):
+
+```
+models/
+  models.yaml      danh sách model
+  coco.rknn        file model
+  coco.txt         file nhãn, mỗi dòng 1 lớp
+```
+
+```yaml
+models:
+  - name: coco                    # tên để camera chọn (chữ không dấu, số, _ -)
+    type: yolov5                  # loại model (hiện có: yolov5)
+    path: coco.rknn               # đường dẫn tương đối = tính từ thư mục models/
+    labels: coco.txt              # không bắt buộc
+    conf: 0.4                     # ngưỡng điểm 0..1
+    nms: 0.3                      # ngưỡng NMS 0..1
+    classes: [person]             # chỉ giữ các lớp này (tên trong file nhãn), bỏ dòng = tất cả
+```
+
+- **Thêm** (web): chọn file `.rknn` (+ nhãn) → lưu thành `models/<tên>.rknn`, `<tên>.txt` → nạp thử lên NPU,
+  lỗi thì xoá file và không ghi gì.
+- **Sửa** (web): đổi loại, `conf`, `nms`, lớp; chọn file mới nếu muốn thay (trống = giữ file cũ). Không đổi tên.
+  File mới ghi sang tên khác (`<tên>-1.rknn`), nạp thử được mới thay, rồi xoá file cũ. Camera đang dùng
+  model này tự khởi động lại.
+- **Bỏ** (web): chỉ khi không camera nào dùng; xoá luôn file trong `models/`.
+- Mỗi lần ghi, bản trước của `models.yaml` được giữ ở `models.yaml.bak`.
+- Đường dẫn tuyệt đối (vd `/opt/...`) vẫn dùng được, nhưng web không bao giờ xoá file ngoài `models/`.
+- Mang sang máy khác: chép nguyên thư mục `models/`.
+
 ### Thêm một loại model mới
 
 Ví dụ thêm YOLOv8:
@@ -723,13 +744,13 @@ Ví dụ thêm YOLOv8:
    chỉ viết lại `input()` (nếu khác) và phần giải output trong `detect()`.
 2. Khai báo `makeYolov8()` trong `src/detect/detectors.hpp`, thêm dòng `{"yolov8", makeYolov8}`
    vào bảng trong `src/detect/detector_factory.cpp`, thêm file `.cpp` vào thư viện `detect` trong `CMakeLists.txt`.
-3. Khai báo trong `cameras.yaml`:
+3. Thêm model qua web (loại `yolov8`), hoặc chép file vào `models/` rồi khai báo trong `models/models.yaml`:
    ```yaml
    models:
      - name: v8
        type: yolov8
-       path: /đường/dẫn/yolov8n.rknn
-       labels: /đường/dẫn/labels.txt
+       path: yolov8n.rknn
+       labels: labels.txt
    ```
 4. Kiểm tra trên ảnh trước khi chạy với camera:
    ```bash

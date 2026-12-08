@@ -44,11 +44,12 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, onSignal);
 
     const std::string path = argc > 1 ? argv[1] : DEFAULT_CONFIG_PATH;
+    const std::string modelsPath = std::string(MODELS_DIR) + "/models.yaml";   // model lưu cùng file .rknn
 
     // ---------- 1. Đọc config ----------
     camera::AppConfig app;
     try {
-        app = camera::loadAppConfig(path);
+        app = camera::loadAppConfig(path, modelsPath);
     } catch (const std::exception& e) {
         camera::logLine(std::string("[config] ") + e.what(), true);
         return 1;
@@ -84,7 +85,7 @@ int main(int argc, char* argv[]) {
     camera::logSink() = [&events](const std::string& msg, bool error) { events.push(msg, error); };
 
     // ---------- 4. Chạy các camera đang bật (mỗi model nạp 1 lần, camera dùng bản clone) ----------
-    auto mgr = std::make_unique<app::CameraManager>(path, app, opt);
+    auto mgr = std::make_unique<app::CameraManager>(path, modelsPath, app, opt);
     mgr->startEnabled();
 
     // ---------- 5. Giao diện web (CAM_WEB_PORT, mặc định 8080) ----------

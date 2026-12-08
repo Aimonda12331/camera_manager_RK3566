@@ -65,3 +65,4 @@ td.path { font: 11px ui-monospace, monospace; color: #666; word-break: break-all
   .log { height: 320px; }
   .row { flex-direction: column; gap: 0; }
 }
+td.nowrap { white-space: nowrap; }

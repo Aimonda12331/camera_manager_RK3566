@@ -9,7 +9,7 @@
 //   POST   /api/cameras               thêm / sửa camera (form-data)
 //   POST   /api/cameras/:name/enable  bật      POST /api/cameras/:name/disable  tắt
 //   DELETE /api/cameras/:name         xoá khỏi cấu hình
-//   POST   /api/models                tải model lên (.rknn + file nhãn, form-data)
+//   POST   /api/models                thêm / sửa model (form-data; có file .rknn / nhãn mới thì thay)
 //   DELETE /api/models/:name          bỏ model (xoá file nếu nằm trong thư mục models/)
 //
 // Chưa có đăng nhập: ai vào được cổng này đều xem / sửa được cấu hình.
@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "app/camera_manager.hpp"
 #include "app/event_log.hpp"
@@ -37,6 +38,8 @@ public:
 
 private:
     void routes();
+    std::string freshPath(const std::string& name, const char* ext) const;
+    void removeFiles(const std::vector<std::string>& files) const;
 
     CameraManager& mgr_;
     EventLog& log_;

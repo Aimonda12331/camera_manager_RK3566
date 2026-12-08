@@ -34,7 +34,7 @@ namespace camera {
         int width = 1280, height = 720, fps = 30;
 
         // --- nhận diện ---
-        std::string model;              // tên model trong mục 'models', rỗng = không nhận diện
+        std::string model;              // tên model trong models.yaml, rỗng = không nhận diện
 
         // --- phát lại ---
         StreamConfig stream;
@@ -43,7 +43,7 @@ namespace camera {
         std::string maskedUrl() const;
     };
 
-    // Một model nhận diện khai báo trong mục 'models'. Nhiều camera dùng chung được.
+    // Một model nhận diện khai báo trong models/models.yaml. Nhiều camera dùng chung được.
     struct ModelConfig {
         std::string name;               // tên để camera tham chiếu (trường 'model' của camera)
         std::string type;               // loại model, vd "yolov5" (factory trong detect/ kiểm tra)
@@ -54,16 +54,21 @@ namespace camera {
         std::vector<std::string> classes;   // chỉ giữ các lớp này (tên trong file nhãn), rỗng = tất cả
     };
 
-    // Toàn bộ file cấu hình
+    // Toàn bộ cấu hình: cameras.yaml + models/models.yaml
     struct AppConfig {
-        std::vector<ModelConfig> models;    // có thể rỗng (không camera nào nhận diện)
+        std::vector<ModelConfig> models;    // đọc từ models.yaml, có thể rỗng
         std::vector<CameraConfig> cameras;
         std::string streamServer = "rtsp://127.0.0.1:8554";   // RTSP server nhận luồng phát (mediamtx)
     };
 
-    AppConfig loadAppConfig(const std::string& path);
+    // path: file camera (cameras.yaml). modelsPath: file danh sách model (models/models.yaml),
+    // chưa có file này = chưa có model nào. Đường dẫn tương đối trong models.yaml
+    // tính theo thư mục chứa nó; khi đọc vào đổi thành đường dẫn đầy đủ.
+    AppConfig loadAppConfig(const std::string& path, const std::string& modelsPath);
 
-    // Ghi cấu hình ra file YAML (dùng khi sửa qua web). Chú thích '#' trong file cũ không giữ lại.
-    void saveAppConfig(const std::string& path, const AppConfig& app);
+    // Ghi ra file YAML (dùng khi sửa qua web). Chú thích '#' trong file cũ không giữ lại.
+    void saveAppConfig(const std::string& path, const AppConfig& app);   // chỉ ghi camera
+    // File nằm trong thư mục của modelsPath thì ghi tên file (tương đối), chép cả thư mục đi vẫn chạy
+    void saveModels(const std::string& modelsPath, const std::vector<ModelConfig>& models);
 
 }   // namespace camera 
