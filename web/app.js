@@ -9,7 +9,7 @@ const renderers = [];   // hàm vẽ của từng thẻ, gọi sau mỗi lần �
 // ---------- Gọi API ----------
 async function api(method, url, body) {
   const res = await fetch(url, { method, body });
-  const data = await res.json().catch(() => ({ error: 'server trả lời không hợp lệ' }));
+  const data = await res.json().catch(() => ({ error: `server trả lời không hợp lệ (HTTP ${res.status})` }));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
