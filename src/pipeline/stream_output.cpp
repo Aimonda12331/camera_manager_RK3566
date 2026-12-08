@@ -37,7 +37,7 @@ StreamOutput::StreamOutput(const std::string& name, const camera::StreamConfig& 
       enc_(encoderConfig(cfg, rga_.output())),
       pub_(url),
       thick_(std::max(2, cfg.height / 240)),       // 720p: 3 điểm ảnh
-      textScale_(std::max(1, cfg.height / 360)) {  // 720p: chữ cao 18 điểm ảnh
+      textScale_(std::max(1, cfg.height / 240)) {  // 720p: chữ cao 27 điểm ảnh
     camera::logLine("[" + name_ + "] phát lại " + std::to_string(cfg.width) + "x" +
                     std::to_string(cfg.height) + " → " + url_);
 }
