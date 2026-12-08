@@ -100,10 +100,15 @@ function render() {
     const line = el.querySelector('.stats');
     if (!s) { dot.className = 'dot'; line.textContent = 'đang khởi động...'; continue; }
     dot.className = 'dot ' + (s.online ? 'on' : 'off');
-    let t = `${s.online ? 'online' : 'OFFLINE'}  dec ${s.dec} fps  drop ${s.drop}  q ${s.q}`;
-    if (s.hasNpu) t += `  |  NPU ${s.npuFps}/s ${s.npuMs} ms  thấy: ${s.seen}`;
-    if (s.hasStream) t += `  |  out ${s.outFps} fps ${s.outKbit} kbit/s${s.streaming ? '' : ' (chưa nối mediamtx)'}`;
-    line.textContent = t;
+    // 3 cụm, mỗi cụm không bị ngắt giữa chừng: hẹp thì cả cụm xuống dòng
+    const parts = [`${s.online ? 'online' : 'OFFLINE'} dec ${s.dec} fps drop ${s.drop} q ${s.q}`];
+    if (s.hasNpu) parts.push(`NPU ${s.npuFps}/s ${s.npuMs} ms thấy: ${s.seen}`);
+    if (s.hasStream) parts.push(`out ${s.outFps} fps ${s.outKbit} kbit/s${s.streaming ? '' : ' (chưa nối mediamtx)'}`);
+    line.replaceChildren(...parts.map((p) => {
+      const span = document.createElement('span');
+      span.textContent = p;
+      return span;
+    }));
   }
 
   // Thanh dưới: nút thêm (ẩn khi đủ), các camera đang tắt / lỗi
