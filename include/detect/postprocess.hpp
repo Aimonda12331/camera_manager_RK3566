@@ -29,4 +29,10 @@ uint32_t classColor(int classId);
 // Gắn tên lớp từ labels (giữ rỗng nếu classId ngoài danh sách)
 void applyLabels(std::vector<Detection>& dets, const std::vector<std::string>& labels);
 
+// Ném std::runtime_error nếu có tên trong classes không có trong labels (gõ sai tên lớp)
+void checkClasses(const std::vector<std::string>& classes, const std::vector<std::string>& labels);
+
+// Chỉ giữ vật thể có label nằm trong classes. classes rỗng = giữ tất cả.
+void keepClasses(std::vector<Detection>& dets, const std::vector<std::string>& classes);
+
 }  // namespace detect

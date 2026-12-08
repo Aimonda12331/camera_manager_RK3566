@@ -325,6 +325,7 @@ models:                           # không bắt buộc
     labels: /opt/rknn_yolov5_demo/model/coco_80_labels_list.txt   # mỗi dòng 1 lớp
     conf: 0.25                    # ngưỡng điểm 0..1
     nms: 0.45                     # ngưỡng NMS 0..1
+    # classes: [person, car]      # chỉ giữ các lớp này (tên trong file nhãn), bỏ dòng = tất cả
 
 cameras:
   - name: tapo_c222
@@ -367,6 +368,7 @@ Khi chia sẻ, hãy tạo một file mẫu `config/cameras.example.yaml` dùng m
 | Hợp lệ | URL phải bắt đầu bằng `rtsp://` và không chứa `user:pass@` |
 | Không trùng | Hai camera cùng `name`, hai model cùng `name`, hoặc hai camera USB cùng `device` |
 | Tham chiếu | `model: coc` mà không có model `coc` trong mục `models` → lỗi |
+| Lớp lọc | `classes` có tên không nằm trong file nhãn → lỗi khi nạp model; có `classes` mà thiếu `labels` → lỗi config |
 
 Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng**, ví dụ:
 

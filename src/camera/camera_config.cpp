@@ -169,6 +169,9 @@ ModelConfig parseModel(const YAML::Node& n) {
     m.labels = opt<std::string>(n, "labels", "");
     m.conf   = optRangeF(n, "conf", 0.25f, 0.0f, 1.0f);
     m.nms    = optRangeF(n, "nms", 0.45f, 0.0f, 1.0f);
+    m.classes = opt<std::vector<std::string>>(n, "classes", {});
+    if (!m.classes.empty() && m.labels.empty())
+        fail(n["classes"], "'classes' cần có 'labels' (lọc theo tên lớp trong file nhãn)");
     return m;
 }
 

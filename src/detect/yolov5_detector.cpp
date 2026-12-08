@@ -66,6 +66,7 @@ public:
         std::vector<Detection> dets = nms(std::move(cand), cfg_.nms);
         for (auto& d : dets) clampToImage(d, map.srcW, map.srcH);
         applyLabels(dets, labels_);
+        keepClasses(dets, cfg_.classes);
         return dets;
     }
 
@@ -128,6 +129,7 @@ private:
 std::unique_ptr<Detector> makeYolov5(const camera::ModelConfig& cfg) {
     auto model = std::make_unique<RknnModel>(cfg.path);
     auto labels = loadLabels(cfg.labels);
+    checkClasses(cfg.classes, labels);
     return std::make_unique<Yolov5Detector>(cfg, std::move(model), std::move(labels));
 }
 

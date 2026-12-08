@@ -50,6 +50,7 @@ namespace camera {
         std::string labels;             // file nhãn, mỗi dòng 1 lớp (rỗng = in số lớp)
         float conf = 0.25f;             // ngưỡng điểm 0..1
         float nms  = 0.45f;             // ngưỡng NMS (IoU) 0..1
+        std::vector<std::string> classes;   // chỉ giữ các lớp này (tên trong file nhãn), rỗng = tất cả
     };
 
     // Toàn bộ file cấu hình

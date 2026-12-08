@@ -70,4 +70,20 @@ void applyLabels(std::vector<Detection>& dets, const std::vector<std::string>& l
     }
 }
 
+void checkClasses(const std::vector<std::string>& classes, const std::vector<std::string>& labels) {
+    for (const auto& c : classes) {
+        if (std::find(labels.begin(), labels.end(), c) == labels.end())
+            throw std::runtime_error("classes: lớp '" + c + "' không có trong file nhãn");
+    }
+}
+
+void keepClasses(std::vector<Detection>& dets, const std::vector<std::string>& classes) {
+    if (classes.empty()) return;
+    dets.erase(std::remove_if(dets.begin(), dets.end(),
+                              [&](const Detection& d) {
+                                  return std::find(classes.begin(), classes.end(), d.label) == classes.end();
+                              }),
+               dets.end());
+}
+
 }  // namespace detect
