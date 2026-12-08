@@ -58,6 +58,8 @@ rga_api version 1.10.6_[3]
 ### Tiến trình
 
 **Đang ở:** xong bước 13 (vẽ khung, mã hóa H.264, phát RTSP/WebRTC). Bước tiếp theo: 14 (camera USB).
+Giao diện web quản lý (bước A–F) làm trên nhánh `web-ui`, mốc quay về: tag `v1.0-truoc-web`
+(xem mục "Giao diện web").
 
 | Bước | Nội dung | Kết quả | Commit |
 |---|---|---|---|
@@ -68,6 +70,9 @@ rga_api version 1.10.6_[3]
 | 11 | Luồng giải mã riêng, hàng đợi không chặn (`pipeline/`) | 15 fps, `drop=0`; xử lý chậm không chặn luồng nhận | `b1e36d9` |
 | 12 | Nhận diện trên NPU (`detect/`), dễ thêm model khác | YOLOv5s 15 fps, 55 ms/lần; ảnh mẫu ra đúng 4 người + 1 xe buýt | `831d4b2` |
 | 13 | Vẽ khung + nhãn, mã hóa H.264 (MPP), phát qua mediamtx (`encode/`) | Phát 1280×720 đủ 15 fps, ~2 Mbit/s, tự nối lại khi server tắt/bật | `9873886` |
+| A | Tách `CameraPipeline` khỏi `main` (nhánh `web-ui`) | Log y hệt trước: 25 fps, NPU 16, `drop=0`, Ctrl+C thoát gọn | `45bf220` |
+| B | `CameraManager` + HTTP server, API, log trực tiếp (SSE) | `/api/state` đúng số đo, không lộ mật khẩu | `7e6f1c2` |
+| C–F | Giao diện web: video, log, sửa camera, tải model | Bật/tắt/sửa ô 2 không ảnh hưởng ô 1; model hỏng bị từ chối | `1c1740c` |
 
 Đường đi của dữ liệu hiện tại (mỗi camera):
 
@@ -648,6 +653,65 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   | Chưa chạy mediamtx | Báo lỗi 1 lần, camera + NPU vẫn chạy 15 fps, tự thử lại |
   | Tắt mediamtx giữa chừng rồi bật lại | Báo lỗi 1 lần, tự nối lại, `ffprobe` đọc được luồng |
   | CPU | cam_manager khoảng 25% của 1 nhân, mediamtx khoảng 3% |
+
+### Giao diện web (nhánh `web-ui`, bước A–F)
+
+Quay về bản trước khi có web: `git switch master` (hoặc `git switch --detach v1.0-truoc-web`) rồi build lại.
+
+- **Chạy:** như cũ (mediamtx + `./build/cam_manager`), rồi mở `http://<IP của Pi>:8080/`.
+  Đổi cổng bằng biến môi trường `CAM_WEB_PORT`.
+- **Bố cục:** 1 camera chạy thì video chiếm toàn vùng, 2 camera thì chia đôi. Khung log ở bên phải
+  (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới có nút "Thêm camera"
+  (ẩn khi đã đủ 2), "Quản lý model" và các camera đang tắt (nút Bật / Sửa).
+  Màn hình hẹp thì video xếp dọc, log xuống dưới.
+- **Video:** nhúng trang WebRTC của mediamtx (`:8889/<tên camera>/`). Camera không có mục `stream`
+  thì ô video chỉ hiện chữ.
+- **Cách sửa cấu hình:** ghi ra `cameras.yaml.tmp` → đọc lại bằng `loadAppConfig()` (kiểm tra y như lúc
+  khởi động) → hợp lệ mới thay `cameras.yaml`, bản cũ chép sang `cameras.yaml.bak`. Chỉ camera bị đổi
+  khởi động lại. **Chú thích `#` trong file sẽ mất** khi web ghi lại.
+- **Model tải lên** lưu vào `models/<tên>.rknn` (+ `<tên>.txt`), nạp thử lên NPU trước khi nhận.
+  Model đang có camera dùng thì không bỏ được.
+
+| Thành phần | File |
+|---|---|
+| Các luồng của 1 camera | `pipeline/camera_pipeline.*` |
+| Giữ cấu hình + camera đang chạy (tối đa 2) | `app/camera_manager.*` |
+| HTTP + API, cpp-httplib 0.18.3 (1 file header) | `app/web_server.*`, `third_party/httplib.h` |
+| Log cho web | `app/event_log.hpp`, `camera::logSink()` trong `log.hpp` |
+| Trang web | `web/index.html`, `web/app.js`, `web/style.css` |
+
+| API | Việc |
+|---|---|
+| `GET /api/state` | cấu hình + số đo từng camera (JSON, không có mật khẩu) |
+| `GET /api/events` | log trực tiếp (Server-Sent Events) |
+| `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
+| `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
+| `DELETE /api/cameras/<tên>` | xoá khỏi cấu hình |
+| `POST /api/models` | tải `.rknn` + nhãn (form-data) |
+| `DELETE /api/models/<tên>` | bỏ model |
+
+Kết quả thử (camera Tapo thật; các bài thử ghi cấu hình chạy trên **bản sao** của `cameras.yaml`):
+
+| Tình huống | Kết quả |
+|---|---|
+| Sau khi tách `CameraPipeline` (bước A) | Log giống trước: dec 25, NPU 16, out 25, `drop=0` |
+| 2 ô cùng đọc camera Tapo, 2K@25 mỗi ô | NPU ~7 lần/s mỗi ô (tổng ~14), out 24–25 fps, **q lên 7–8, 1 lần nghẽn bỏ 30 khung** → sát giới hạn |
+| Bật ô 2 / sửa ô 2 / đổi model ô 2 / tắt / xoá | Ô 1 suốt 44 s: OFFLINE 0, drop 0, reconnect 0 |
+| Thêm camera thứ 3 | Từ chối: "đã đủ 2 camera đang chạy" |
+| `latency_ms` = 99999 | Từ chối kèm dòng lỗi, file không đổi |
+| Sửa camera, để trống mật khẩu | Giữ mật khẩu cũ, camera online lại |
+| Tải YOLOv5 hợp lệ / tải file hỏng | Nhận / từ chối "rknn_init lỗi -6", file hỏng bị xoá |
+| Bỏ model đang dùng | Từ chối; đổi model của camera rồi bỏ thì xoá cả file |
+| `/api/state` | Không có mật khẩu |
+
+Còn thiếu / cần biết:
+
+- **Chưa có đăng nhập (bước G)**: ai vào được cổng 8080 đều xem và sửa được cấu hình. Chỉ dùng trong LAN
+  hoặc Tailscale, không mở cổng ra Internet.
+- **Chưa xem bằng trình duyệt thật**: Pi không có trình duyệt hay trình chạy JS. Mới kiểm tra bằng `curl`
+  (API, trang, file tĩnh trả 200) và đọc lại code JS.
+- 2 camera 2K@25 làm luồng giải mã sát giới hạn: nên đặt camera **20 fps** khi chạy 2 camera.
+- `cameras.yaml` đang có quyền `644` dù chứa mật khẩu; web giữ nguyên quyền cũ khi ghi. Nên `chmod 600`.
 
 ### Thêm một loại model mới
 
