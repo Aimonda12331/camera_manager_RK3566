@@ -82,8 +82,8 @@ function render() {
   // Giữ đúng thứ tự trong cấu hình. Chỉ gắn lại khi danh sách ô đổi:
   // gỡ rồi gắn lại một iframe làm video tải lại từ đầu.
   const want = running.map((c) => tiles.get(c.name).el);
-  const have = [...box.children];
-  if (want.length !== have.length || want.some((el, i) => el !== have[i])) {
+  const shown = [...box.children];
+  if (want.length !== shown.length || want.some((el, i) => el !== shown[i])) {
     box.replaceChildren(...want);
     if (running.length === 0) {
       const empty = document.createElement('div');
