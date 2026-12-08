@@ -108,10 +108,3 @@ target_compile_definitions(cam_manager PRIVATE
     WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web"
     MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)
-
-# add_executable(fail_test tools/fail_test.cpp)
-# target_link_libraries(fail_test PRIVATE yaml-cpp)
-# Công cụ: chạy 1 model trên 1 ảnh NV12 (kiểm tra model không cần camera)
-add_executable(detect_image tools/detect_image.cpp)
-target_link_libraries(detect_image PRIVATE camera image detect)
-target_compile_options(detect_image PRIVATE -Wall -Wextra)

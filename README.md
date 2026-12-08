@@ -155,7 +155,7 @@ Lưu ý: RK3566 chỉ có **1 nhân NPU**. Nhiều camera dùng chung 1 model th
 
 ```
 cam-manager/
-├── CMakeLists.txt              # thư viện camera, decode, image, display, encode, detect, pipeline + cam_manager, detect_image
+├── CMakeLists.txt              # thư viện camera, decode, image, display, encode, detect, pipeline + cam_manager
 ├── setup.sh                    # cài gói cần thiết (apt)
 ├── config/
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
@@ -210,10 +210,6 @@ cam-manager/
 │       ├── decode_worker.cpp   # submit() / run(), bỏ khung tới khung I khi đầy
 │       ├── detect_worker.cpp   # chọn buffer trống, ô mới nhất, luồng NPU
 │       └── stream_output.cpp   # đổi tọa độ, vẽ nhãn "PERSON 82%", đếm thống kê
-├── tools/
-│   ├── detect_image.cpp        # chạy 1 model trên 1 ảnh NV12, in vật thể (kiểm tra model)
-│   ├── fail_test.cpp           # thử hàm fail() báo số dòng YAML (không build mặc định)
-│   └── demo.yaml
 └── .vscode/c_cpp_properties.json   # trỏ IntelliSense tới build/compile_commands.json
 ```
 
@@ -752,11 +748,8 @@ Ví dụ thêm YOLOv8:
        path: yolov8n.rknn
        labels: labels.txt
    ```
-4. Kiểm tra trên ảnh trước khi chạy với camera:
-   ```bash
-   ffmpeg -i anh.jpg -vf "pad=ceil(iw/16)*16:ceil(ih/2)*2" -pix_fmt nv12 -f rawvideo /tmp/anh.nv12
-   ./build/detect_image config/cameras.yaml v8 /tmp/anh.nv12 <width> <height>
-   ```
+4. Khi thêm, web nạp thử model lên NPU (file sai thì báo lỗi ngay). Chọn model cho camera rồi xem khung
+   trên video và dòng "phát hiện ..." trong khung log.
 
 Không phải sửa `main.cpp`, `DetectWorker`, phần RGA hay phần đọc config.
 
