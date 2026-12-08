@@ -5,6 +5,11 @@ let camKey = '';
 let modelKey = '';
 let npuKey = '';
 
+// Tên cột lấy từ <th> của bảng: điện thoại hiện bảng dạng thẻ, mỗi ô ghi "Tên cột: giá trị"
+function headers(tbody) {
+  return [...tbody.closest('table').querySelectorAll('th')].map((th) => th.textContent);
+}
+
 function button(text, cls, onclick) {
   const b = document.createElement('button');
   b.className = cls;
@@ -21,6 +26,7 @@ function renderSettings(tab) {
   if (JSON.stringify(cams) !== camKey) {
     camKey = JSON.stringify(cams);
     const rows = $('camRows');
+    const heads = headers(rows);
     rows.replaceChildren();
     for (const c of state.cameras) {
       const tr = document.createElement('tr');
@@ -29,6 +35,7 @@ function renderSettings(tab) {
       [c.name, c.url, c.model || '—', stream, status].forEach((v, i) => {
         const td = document.createElement('td');
         td.textContent = v;
+        td.dataset.label = heads[i];
         if (i === 1) td.className = 'path';
         tr.appendChild(td);
       });
@@ -133,6 +140,7 @@ for (const el of $('formCam').elements) el.addEventListener('input', () => { $('
 // ---------- Quản lý model ----------
 function renderModels() {
   const rows = $('modelRows');
+  const heads = headers(rows);
   rows.replaceChildren();
   for (const m of state.models) {
     const tr = document.createElement('tr');
@@ -141,6 +149,7 @@ function renderModels() {
     cells.forEach((v, i) => {
       const td = document.createElement('td');
       td.textContent = v;
+      td.dataset.label = heads[i];
       if (i === 2) td.className = 'path';
       tr.appendChild(td);
     });

@@ -117,6 +117,25 @@ td.path { font: 11px ui-monospace, monospace; color: var(--muted); word-break: b
   .tile .video { flex: none; aspect-ratio: 16 / 9; }
   .log { height: 320px; }
   .row { flex-direction: column; gap: 0; }
+
+  /* Thanh trên 2 hàng: logo + nút sáng/tối, rồi thanh thẻ chiếm cả chiều ngang */
+  header { flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
+  .brand { border-right: 0; padding-right: 0; }
+  nav { order: 3; flex-basis: 100%; }
+  .tab.page { padding: 8px; }
+  .card { padding: 10px 12px; }
+
+  /* Bảng camera / model thành dạng thẻ: mỗi dòng 1 khung, mỗi ô "Tên cột: giá trị" */
+  .card table, .card tbody, .card tr, .card td { display: block; }
+  .card thead { display: none; }
+  .card tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+  .card td { border: 0; padding: 2px 0; display: flex; gap: 8px; }
+  .card td[data-label]::before { content: attr(data-label); color: var(--muted); flex: 0 0 80px; }
+  .card td.path { word-break: break-word; overflow-wrap: anywhere; font-size: 12px; }
+  .card td:last-child { padding-top: 6px; }   /* ô nút Sửa / Bật / Tắt */
+
+  /* iPhone tự phóng to trang khi bấm vào ô chữ nhỏ hơn 16px */
+  input, select, textarea { font-size: 16px !important; }
 }
 td.nowrap { white-space: nowrap; }
 .npu-row { align-items: flex-end; max-width: 420px; }
