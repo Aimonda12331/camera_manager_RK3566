@@ -718,19 +718,15 @@ Thẻ Cài đặt → NPU cho chọn cố định 200…900 MHz; mức chọn l�
 Chương trình chỉ ghi `min_freq` / `max_freq` (cố định X: min = max = X; tự động: min = thấp nhất, max = cao nhất),
 không đổi bộ điều chỉnh của driver.
 
-Hai file đó mặc định chỉ root ghi được. **Cài một lần** luật udev cho nhóm `video` (user `orangepi` đã ở trong nhóm này),
-chương trình vẫn chạy quyền thường:
+Hai file đó mặc định chỉ root ghi được. **Chạy một lần** script tạo luật udev cho nhóm `video`
+(user `orangepi` đã ở trong nhóm này); luật tự áp dụng mỗi lần bật máy, chương trình vẫn chạy quyền thường.
+Chạy lại nhiều lần cũng không sao:
 
 ```bash
-sudo tee /etc/udev/rules.d/99-npu-freq.rules >/dev/null <<'EOF'
-# cam-manager: cho nhóm video đổi xung nhịp NPU (min_freq / max_freq)
-SUBSYSTEM=="devfreq", KERNEL=="*.npu", RUN+="/bin/chgrp video /sys%p/min_freq /sys%p/max_freq", RUN+="/bin/chmod g+w /sys%p/min_freq /sys%p/max_freq"
-EOF
-sudo udevadm trigger --subsystem-match=devfreq --action=add
-ls -l /sys/class/devfreq/*.npu/min_freq    # phải thấy: -rw-rw-r-- root video
+./setup_npu_freq.sh    # hỏi mật khẩu sudo, cuối cùng in "OK: nhóm video đã ghi được xung nhịp NPU"
 ```
 
-Chưa cài thì web báo "không có quyền ghi ... → cài luật udev". Xung cao thì chip nóng hơn: xem thẻ Hệ thống
+Chưa cài thì web báo "không có quyền ghi ... → chạy ./setup_npu_freq.sh một lần". Xung cao thì chip nóng hơn: xem thẻ Hệ thống
 (chip hạ xung từ 75 °C).
 
 ### Thư mục model `models/`

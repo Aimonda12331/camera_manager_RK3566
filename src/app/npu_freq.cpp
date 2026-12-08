@@ -31,7 +31,7 @@ std::string writeHz(const std::string& file, long long hz) {
     if (f) return "";
     const int err = errno;
     if (err == EACCES || err == EPERM)
-        return "không có quyền ghi " + file + " → cài luật udev cho nhóm video (xem README, mục xung nhịp NPU)";
+        return "không có quyền ghi " + file + " → chạy ./setup_npu_freq.sh một lần (cài luật udev cho nhóm video)";
     return "ghi " + file + " lỗi: " + std::strerror(err);
 }
 
