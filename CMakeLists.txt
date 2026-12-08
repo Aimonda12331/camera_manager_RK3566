@@ -93,6 +93,7 @@ target_compile_options(pipeline PRIVATE -Wall -Wextra)
 # Thư viện quản lý: bật / tắt / sửa camera lúc đang chạy + giao diện web (cpp-httplib)
 add_library(app STATIC
     src/app/camera_manager.cpp
+    src/app/npu_freq.cpp
     src/app/system_info.cpp
     src/app/web_server.cpp
 )

@@ -101,6 +101,14 @@ void WebServer::routes() {
         res.set_content(systemJson(), "application/json");
     });
 
+    s.Post("/api/npu", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            reply(res, mgr_.setNpu(intField(req, "mhz", 0)));
+        } catch (const std::exception& e) {
+            reply(res, e.what());
+        }
+    });
+
     s.Get("/api/events", [this](const httplib::Request& req, httplib::Response& res) {
         uint64_t last = 0;
         if (req.has_header("Last-Event-ID")) last = std::strtoull(req.get_header_value("Last-Event-ID").c_str(), nullptr, 10);

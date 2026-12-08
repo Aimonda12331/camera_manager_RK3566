@@ -302,6 +302,7 @@ Lưu ý:
 
 ```yaml
 stream_server: rtsp://127.0.0.1:8554   # RTSP server nhận luồng phát lại (mặc định như này)
+# npu_mhz: 900                         # xung nhịp NPU cố định; bỏ dòng / 0 = tự động (xem "Xung nhịp NPU")
 
 cameras:
   - name: tapo_c222
@@ -637,7 +638,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
   - **Trực tiếp** `#live`: 1 camera chạy thì video chiếm toàn vùng, 2 camera thì chia đôi. Khung log ở bên phải
     (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới là các camera đang tắt (nút Bật / Sửa).
     Rời thẻ này thì video được gỡ ra, không tải nữa.
-  - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt) và quản lý model.
+  - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt), quản lý model, xung nhịp NPU.
   - **Hệ thống** `#system`: nhiệt độ chip (kèm ngưỡng hạ xung đọc từ hệ thống), CPU %, NPU (ước tính =
     lần nhận diện/giây × ms mỗi lần, vì tải NPU thật của driver cần root), RAM, thẻ nhớ, tần số NPU / bộ mã hoá /
     giải mã / GPU, thời gian máy chạy. Chỉ đọc `/api/system` khi thẻ đang mở.
@@ -665,6 +666,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 |---|---|
 | `GET /api/state` | cấu hình + số đo từng camera (JSON, không có mật khẩu) |
 | `GET /api/events` | log trực tiếp (Server-Sent Events) |
+| `POST /api/npu` | xung nhịp NPU (`mhz`, 0 = tự động), lưu vào `cameras.yaml` |
 | `GET /api/system` | nhiệt độ, CPU, RAM, thẻ nhớ, tần số (đọc `/proc`, `/sys`) |
 | `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
 | `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
@@ -708,6 +710,28 @@ Còn thiếu / cần biết:
 - Khung log trên web hiện tài khoản + IP camera (mật khẩu đã che `***`) như log ở terminal.
 - 2 camera 2K@25 làm luồng giải mã sát giới hạn: nên đặt camera **20 fps** khi chạy 2 camera.
 - `cameras.yaml` đang có quyền `644` dù chứa mật khẩu; web giữ nguyên quyền cũ khi ghi. Nên `chmod 600`.
+
+### Xung nhịp NPU
+
+Mặc định **Tự động**: driver (`rknpu_ondemand`) tự chọn mức, đo được nó thường giữ 600 MHz dù NPU bận gần 100%.
+Thẻ Cài đặt → NPU cho chọn cố định 200…900 MHz; mức chọn lưu vào `cameras.yaml` (`npu_mhz`), khởi động lại vẫn giữ.
+Chương trình chỉ ghi `min_freq` / `max_freq` (cố định X: min = max = X; tự động: min = thấp nhất, max = cao nhất),
+không đổi bộ điều chỉnh của driver.
+
+Hai file đó mặc định chỉ root ghi được. **Cài một lần** luật udev cho nhóm `video` (user `orangepi` đã ở trong nhóm này),
+chương trình vẫn chạy quyền thường:
+
+```bash
+sudo tee /etc/udev/rules.d/99-npu-freq.rules >/dev/null <<'EOF'
+# cam-manager: cho nhóm video đổi xung nhịp NPU (min_freq / max_freq)
+SUBSYSTEM=="devfreq", KERNEL=="*.npu", RUN+="/bin/chgrp video /sys%p/min_freq /sys%p/max_freq", RUN+="/bin/chmod g+w /sys%p/min_freq /sys%p/max_freq"
+EOF
+sudo udevadm trigger --subsystem-match=devfreq --action=add
+ls -l /sys/class/devfreq/*.npu/min_freq    # phải thấy: -rw-rw-r-- root video
+```
+
+Chưa cài thì web báo "không có quyền ghi ... → cài luật udev". Xung cao thì chip nóng hơn: xem thẻ Hệ thống
+(chip hạ xung từ 75 °C).
 
 ### Thư mục model `models/`
 

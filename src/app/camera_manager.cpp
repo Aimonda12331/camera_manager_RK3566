@@ -12,6 +12,7 @@
 #include <filesystem>
 
 #include "app/json_util.hpp"
+#include "app/npu_freq.hpp"
 #include "camera/log.hpp"
 
 namespace app {
@@ -47,6 +48,11 @@ CameraManager::~CameraManager() {
 
 void CameraManager::startEnabled() {
     std::lock_guard<std::mutex> lk(mu_);
+    if (cfg_.npuMhz) {   // 0 = để driver tự chỉnh, không đụng tới
+        const std::string err = setNpuMhz(cfg_.npuMhz);
+        camera::logLine("[npu] xung nhịp " + std::to_string(cfg_.npuMhz) + " MHz" + (err.empty() ? "" : ": " + err),
+                        !err.empty());
+    }
     for (const auto& c : cfg_.cameras) {
         if (!c.enabled) continue;
         if (c.type == camera::SourceType::Rtsp && static_cast<int>(running_.size()) >= kMaxRunning) {
@@ -297,6 +303,19 @@ std::string CameraManager::removeModel(const std::string& name, std::vector<std:
     return "";
 }
 
+std::string CameraManager::setNpu(int mhz) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (std::string err = setNpuMhz(mhz); !err.empty()) return err;
+    camera::AppConfig next = cfg_;
+    next.npuMhz = mhz;
+    if (std::string err = commitLocked(next, false); !err.empty()) {
+        setNpuMhz(cfg_.npuMhz);   // không lưu được thì trả NPU về mức cũ
+        return err;
+    }
+    camera::logLine("[npu] xung nhịp: " + (mhz ? std::to_string(mhz) + " MHz" : std::string("tự động")));
+    return "";
+}
+
 std::string CameraManager::stateJson() const {
     std::lock_guard<std::mutex> lk(mu_);
     const std::string dir = std::filesystem::path(modelsPath_).parent_path().string() + "/";
@@ -308,7 +327,14 @@ std::string CameraManager::stateJson() const {
         first = false;
     }
 
-    j += "],\"models\":[";
+    j += "],\"npu\":{\"mhz\":" + std::to_string(cfg_.npuMhz) + ",\"freqs\":[";
+    first = true;
+    for (int f : npuFreqsMhz()) {
+        j += (first ? "" : ",") + std::to_string(f);
+        first = false;
+    }
+
+    j += "]},\"models\":[";
     first = true;
     for (const auto& m : cfg_.models) {
         bool used = false;

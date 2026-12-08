@@ -3,6 +3,7 @@
 
 let camKey = '';
 let modelKey = '';
+let npuKey = '';
 
 function button(text, cls, onclick) {
   const b = document.createElement('button');
@@ -46,6 +47,18 @@ function renderSettings(tab) {
   if (JSON.stringify([state.models, state.types]) !== modelKey) {
     modelKey = JSON.stringify([state.models, state.types]);
     renderModels();
+  }
+
+  // ---------- Xung nhịp NPU ----------
+  if (JSON.stringify(state.npu) !== npuKey) {
+    npuKey = JSON.stringify(state.npu);
+    const sel = $('formNpu').elements.namedItem('mhz');
+    const top = state.npu.freqs[state.npu.freqs.length - 1];
+    sel.replaceChildren(new Option('Tự động', '0'),
+                        ...state.npu.freqs.map((f) => new Option(`${f} MHz${f === top ? ' (cao nhất)' : ''}`, f)));
+    sel.value = String(state.npu.mhz);
+    $('formNpu').hidden = state.npu.freqs.length === 0;
+    if (!state.npu.freqs.length) $('npuError').textContent = 'Máy này không có NPU devfreq';
   }
 }
 
@@ -184,6 +197,19 @@ function editModel(m) {
 }
 
 $('modelNew').onclick = () => editModel(null);
+
+$('formNpu').onsubmit = async (e) => {
+  e.preventDefault();
+  const mhz = e.target.elements.namedItem('mhz').value;
+  $('npuError').textContent = 'Đang đặt...';
+  try {
+    await api('POST', '/api/npu', new FormData(e.target));
+    $('npuError').textContent = mhz === '0' ? 'Đã về tự động' : `Đã đặt ${mhz} MHz`;
+    refresh();
+  } catch (err) {
+    $('npuError').textContent = err.message;
+  }
+};
 
 $('formModel').onsubmit = async (e) => {
   e.preventDefault();

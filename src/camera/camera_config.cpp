@@ -223,6 +223,7 @@ AppConfig loadAppConfig(const std::string& path, const std::string& modelsPath) 
         throw std::runtime_error(path + ", dòng " + std::to_string(root["stream_server"].Mark().line + 1) +
                                  ": 'stream_server' phải bắt đầu bằng rtsp://");
     while (!app.streamServer.empty() && app.streamServer.back() == '/') app.streamServer.pop_back();
+    app.npuMhz = optRange(root, "npu_mhz", 0, 0, 5000);   // mức có hỗ trợ không: kiểm tra lúc đặt (app/npu_freq)
 
     // ---------- File models.yaml (chưa có file = chưa có model) ----------
     std::set<std::string> modelNames;
@@ -297,6 +298,7 @@ void saveAppConfig(const std::string& path, const AppConfig& app) {
     out.SetFloatPrecision(4);   // 0.45f → "0.45" thay vì "0.449999988"
     out << YAML::BeginMap;
     out << YAML::Key << "stream_server" << YAML::Value << app.streamServer;
+    if (app.npuMhz) out << YAML::Key << "npu_mhz" << YAML::Value << app.npuMhz;
 
     out << YAML::Key << "cameras" << YAML::Value << YAML::BeginSeq;
     for (const auto& c : app.cameras) {

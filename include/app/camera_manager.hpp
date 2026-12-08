@@ -53,6 +53,8 @@ public:
     // Sửa model cùng tên. m.path / m.labels rỗng = giữ file cũ. Camera đang dùng model tự chạy lại.
     std::string updateModel(camera::ModelConfig m, std::vector<std::string>* oldFiles);
     std::string removeModel(const std::string& name, std::vector<std::string>* oldFiles);
+    // Xung nhịp NPU (MHz, 0 = tự động): đặt lên NPU trước, được mới ghi vào cameras.yaml
+    std::string setNpu(int mhz);
 
 private:
     std::string commitLocked(const camera::AppConfig& next, bool modelsChanged);

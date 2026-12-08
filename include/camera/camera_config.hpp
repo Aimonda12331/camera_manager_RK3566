@@ -59,6 +59,7 @@ namespace camera {
         std::vector<ModelConfig> models;    // đọc từ models.yaml, có thể rỗng
         std::vector<CameraConfig> cameras;
         std::string streamServer = "rtsp://127.0.0.1:8554";   // RTSP server nhận luồng phát (mediamtx)
+        int npuMhz = 0;                 // xung nhịp NPU cố định (MHz), 0 = tự động (driver tự chỉnh)
     };
 
     // path: file camera (cameras.yaml). modelsPath: file danh sách model (models/models.yaml),

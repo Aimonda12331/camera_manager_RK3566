@@ -115,3 +115,5 @@ td.path { font: 11px ui-monospace, monospace; color: var(--muted); word-break: b
   .row { flex-direction: column; gap: 0; }
 }
 td.nowrap { white-space: nowrap; }
+.npu-row { align-items: flex-end; max-width: 420px; }
+.npu-row label { margin-bottom: 0; }
