@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cam-manager</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong>cam-manager</strong>
+  <span id="summary" class="muted"></span>
+</header>
+
+<main>
+  <section id="videos" class="videos"></section>
+  <aside class="log">
+    <div class="log-head">
+      <strong>Log sự kiện</strong>
+      <select id="logFilter"><option value="">Tất cả</option></select>
+    </div>
+    <div id="logLines" class="log-lines"></div>
+  </aside>
+</main>
+
+<footer>
+  <button id="btnAdd">+ Thêm camera</button>
+  <button id="btnModels">Quản lý model</button>
+  <span id="stopped"></span>
+</footer>
+
+<!-- Thêm / sửa camera -->
+<dialog id="dlgCam">
+  <form id="formCam" method="dialog">
+    <h3 id="camTitle">Thêm camera</h3>
+    <input type="hidden" name="original">
+    <label>Tên <input name="name" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="cong_truoc"></label>
+    <label>URL RTSP <input name="url" required placeholder="rtsp://192.168.1.100:554/stream1"></label>
+    <div class="row">
+      <label>Tài khoản <input name="username" autocomplete="off"></label>
+      <label>Mật khẩu <input name="password" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="row">
+      <label>Codec <select name="codec"><option>h265</option><option>h264</option></select></label>
+      <label>Độ trễ (ms) <input name="latency_ms" type="number" min="0" max="5000" value="200"></label>
+      <label>Model <select name="model"></select></label>
+    </div>
+    <label class="check"><input type="checkbox" name="stream" value="1" checked> Phát lại lên web (vẽ khung nhận diện)</label>
+    <div class="row" id="streamRow">
+      <label>Rộng <input name="stream_width" type="number" value="1280"></label>
+      <label>Cao <input name="stream_height" type="number" value="720"></label>
+      <label>FPS <input name="stream_fps" type="number" value="25"></label>
+      <label>kbit/s <input name="bitrate_kbps" type="number" value="3000"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="enabled" value="1" checked> Chạy ngay</label>
+    <p id="camError" class="error"></p>
+    <div class="actions">
+      <button type="button" id="camDelete" class="danger">Xoá</button>
+      <span class="grow"></span>
+      <button type="button" id="camCancel">Huỷ</button>
+      <button type="submit" class="primary">Lưu</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Quản lý model -->
+<dialog id="dlgModels">
+  <h3>Model</h3>
+  <table>
+    <thead><tr><th>Tên</th><th>Loại</th><th>File</th><th>Ngưỡng</th><th></th></tr></thead>
+    <tbody id="modelRows"></tbody>
+  </table>
+  <form id="formModel">
+    <h4>Tải model mới</h4>
+    <div class="row">
+      <label>Tên <input name="name" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="fire"></label>
+      <label>Loại <select name="type"></select></label>
+    </div>
+    <div class="row">
+      <label>File .rknn <input name="rknn" type="file" accept=".rknn" required></label>
+      <label>File nhãn (.txt) <input name="labels" type="file" accept=".txt"></label>
+    </div>
+    <div class="row">
+      <label>conf <input name="conf" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+      <label>nms <input name="nms" type="number" step="0.05" min="0" max="1" value="0.45"></label>
+      <label>Chỉ giữ lớp <input name="classes" placeholder="person, car (trống = tất cả)"></label>
+    </div>
+    <p id="modelError" class="error"></p>
+    <div class="actions">
+      <span class="grow"></span>
+      <button type="button" id="modelClose">Đóng</button>
+      <button type="submit" class="primary" id="modelUpload">Tải lên và nạp thử</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
