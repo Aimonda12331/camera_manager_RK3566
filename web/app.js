@@ -107,6 +107,7 @@ function render() {
     line.replaceChildren(...parts.map((p) => {
       const span = document.createElement('span');
       span.textContent = p;
+      span.title = p;   // bị cắt "…" thì rê chuột xem đủ
       return span;
     }));
   }
