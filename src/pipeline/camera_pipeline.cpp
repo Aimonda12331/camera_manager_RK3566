@@ -112,9 +112,11 @@ void CameraPipeline::onResult(const DetectWorker::Result& res) {
         const std::string label = d.label.empty() ? "#" + std::to_string(d.classId) : d.label;
         if (!present.insert(label).second) continue;   // mỗi lớp báo 1 lần / kết quả
         auto it = lastSeen_.find(label);
-        if (it == lastSeen_.end() || now - it->second >= kEventGap)
+        if (it == lastSeen_.end() || now - it->second >= kEventGap) {
             camera::logLine("[" + cfg_.name + "] phát hiện " + label + " " +
                             std::to_string(static_cast<int>(std::lround(d.score * 100))) + "%");
+            if (opt_.onDetect) opt_.onDetect(cfg_.name, label, d.score);
+        }
     }
     for (const auto& label : present) lastSeen_[label] = now;
 

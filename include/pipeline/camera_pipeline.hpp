@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -39,6 +40,8 @@ public:
         bool preview = false;           // mở cửa sổ X11
         std::string previewSink;        // rỗng = X11Preview::defaultSink()
         std::string snapshotDir;        // rỗng = không lưu khung đầu tiên
+        // Gọi trên luồng NPU khi một lớp vừa xuất hiện (cùng lúc với dòng "phát hiện" trong log)
+        std::function<void(const std::string& cam, const std::string& label, float score)> onDetect;
     };
 
     // Số đo trong 1 giây gần nhất (cập nhật bởi tick())

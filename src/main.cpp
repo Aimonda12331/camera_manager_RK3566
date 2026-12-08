@@ -79,20 +79,27 @@ int main(int argc, char* argv[]) {
         opt.preview = false;
     }
 
-    // ---------- 3. Log cũng gửi lên khung log của web ----------
-    // Thứ tự khai báo = thứ tự hủy ngược: web dừng trước, rồi camera, cuối cùng mới tới log
+    // ---------- 3. Log lên web + lưu sự kiện ra file ----------
+    // Thứ tự khai báo = thứ tự hủy ngược: web dừng trước, rồi camera, rồi log, cuối cùng nơi lưu sự kiện
+    app::EventStore store(EVENTS_DIR, app.events);
+    opt.onDetect = [&store](const std::string& cam, const std::string& label, float score) {
+        store.detection(cam, label, score);
+    };
     app::EventLog events;
-    camera::logSink() = [&events](const std::string& msg, bool error) { events.push(msg, error); };
+    camera::logSink() = [&events, &store](const std::string& msg, bool error) {
+        events.push(msg, error);
+        if (error) store.error(msg);   // dòng lỗi cũng lưu lại để xem về sau
+    };
 
     // ---------- 4. Chạy các camera đang bật (mỗi model nạp 1 lần, camera dùng bản clone) ----------
-    auto mgr = std::make_unique<app::CameraManager>(path, modelsPath, app, opt);
+    auto mgr = std::make_unique<app::CameraManager>(path, modelsPath, app, opt, store);
     mgr->startEnabled();
 
     // ---------- 5. Giao diện web (CAM_WEB_PORT, mặc định 8080) ----------
     const char* portEnv = std::getenv("CAM_WEB_PORT");
     std::unique_ptr<app::WebServer> web;
     try {
-        web = std::make_unique<app::WebServer>(*mgr, events, WEB_DIR, MODELS_DIR, portEnv ? std::atoi(portEnv) : 8080);
+        web = std::make_unique<app::WebServer>(*mgr, events, store, WEB_DIR, MODELS_DIR, portEnv ? std::atoi(portEnv) : 8080);
     } catch (const std::exception& e) {
         camera::logLine(std::string("[web] ") + e.what(), true);
     }

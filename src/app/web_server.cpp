@@ -69,8 +69,9 @@ bool writeFile(const std::string& path, const std::string& data) {
 
 }  // namespace
 
-WebServer::WebServer(CameraManager& mgr, EventLog& log, std::string webDir, std::string modelsDir, int port)
-    : mgr_(mgr), log_(log), webDir_(std::move(webDir)), modelsDir_(std::move(modelsDir)),
+WebServer::WebServer(CameraManager& mgr, EventLog& log, EventStore& store, std::string webDir,
+                     std::string modelsDir, int port)
+    : mgr_(mgr), log_(log), store_(store), webDir_(std::move(webDir)), modelsDir_(std::move(modelsDir)),
       svr_(std::make_unique<httplib::Server>()) {
     routes();
     if (!svr_->bind_to_port("0.0.0.0", port))
@@ -107,6 +108,36 @@ void WebServer::routes() {
         } catch (const std::exception& e) {
             reply(res, e.what());
         }
+    });
+
+    // ---------- Sự kiện đã lưu ----------
+    s.Get("/api/history", [this](const httplib::Request&, httplib::Response& res) {
+        res.set_content(store_.daysJson(), "application/json");
+    });
+    s.Get("/api/history/:date", [this](const httplib::Request& req, httplib::Response& res) {
+        res.set_content(store_.dayJson(req.path_params.at("date")), "application/json");
+    });
+    s.Get("/api/storage", [this](const httplib::Request&, httplib::Response& res) {
+        std::string j = "{\"status\":" + store_.statusJson() + ",\"mounts\":[";
+        bool first = true;
+        for (const auto& m : storageMounts(store_.defaultDir())) {
+            j += std::string(first ? "" : ",") + "{\"mount\":" + jsonStr(m.mount) + ",\"dev\":" + jsonStr(m.dev) +
+                 ",\"kind\":" + jsonStr(m.kind) + ",\"dir\":" + jsonStr(m.dir) +
+                 ",\"totalGb\":" + jsonNum(m.totalGb) + ",\"freeGb\":" + jsonNum(m.freeGb) + "}";
+            first = false;
+        }
+        res.set_content(j + "]}", "application/json");
+    });
+    s.Post("/api/storage", [this](const httplib::Request& req, httplib::Response& res) {
+        camera::EventsConfig e;
+        try {
+            e.dir = field(req, "dir");
+            e.keepDays = intField(req, "keep_days", 30);
+            e.maxMb = intField(req, "max_mb", 2048);
+        } catch (const std::exception& ex) {
+            return reply(res, ex.what());
+        }
+        reply(res, mgr_.setEvents(e));
     });
 
     s.Get("/api/events", [this](const httplib::Request& req, httplib::Response& res) {

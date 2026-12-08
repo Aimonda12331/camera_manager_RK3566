@@ -4,6 +4,7 @@
 let camKey = '';
 let modelKey = '';
 let npuKey = '';
+let settingsTab = '';    // thẻ lần vẽ trước: vừa mở thẻ Cài đặt thì đọc lại nơi lưu sự kiện
 
 // Tên cột lấy từ <th> của bảng: điện thoại hiện bảng dạng thẻ, mỗi ô ghi "Tên cột: giá trị"
 function headers(tbody) {
@@ -19,7 +20,10 @@ function button(text, cls, onclick) {
 }
 
 function renderSettings(tab) {
+  const opened = tab === 'settings' && settingsTab !== 'settings';
+  settingsTab = tab;
   if (tab !== 'settings') return;
+  if (opened) loadStorage();
 
   // ---------- Bảng camera (bỏ số đo, chỉ cấu hình + trạng thái) ----------
   const cams = state.cameras.map((c) => ({ ...c, stats: undefined }));
@@ -206,6 +210,40 @@ function editModel(m) {
 }
 
 $('modelNew').onclick = () => editModel(null);
+
+// ---------- Lưu trữ sự kiện ----------
+// Chỉ điền form khi vừa mở thẻ / vừa lưu (không ghi đè lúc đang gõ)
+async function loadStorage() {
+  try {
+    const s = await api('GET', '/api/storage');
+    const f = $('formStorage');
+    const sel = f.elements.namedItem('dir');
+    const opts = s.mounts.map((m) => new Option(
+      `${m.kind} · ${m.mount} · còn ${m.freeGb.toFixed(1)} / ${m.totalGb.toFixed(1)} GB`, m.dir));
+    // Ổ đang chọn không còn gắn: vẫn hiện để người dùng thấy
+    if (!s.mounts.some((m) => m.dir === s.status.dir)) opts.push(new Option(`(không thấy ổ) ${s.status.dir}`, s.status.dir));
+    sel.replaceChildren(...opts);
+    sel.value = s.status.dir;
+    f.elements.namedItem('keep_days').value = s.status.keepDays;
+    f.elements.namedItem('max_mb').value = s.status.maxMb;
+    $('storageInfo').textContent = `Đang lưu ở ${s.status.dir} · đã dùng ${s.status.usedMb} MB`;
+    $('storageError').textContent = s.status.error || '';
+  } catch (err) {
+    $('storageError').textContent = 'không đọc được nơi lưu: ' + err.message;
+  }
+}
+
+$('formStorage').onsubmit = async (e) => {
+  e.preventDefault();
+  $('storageError').textContent = 'Đang lưu...';
+  try {
+    await api('POST', '/api/storage', new FormData(e.target));
+    await loadStorage();
+    $('storageInfo').textContent = 'Đã lưu · ' + $('storageInfo').textContent;
+  } catch (err) {
+    $('storageError').textContent = err.message;
+  }
+};
 
 $('formNpu').onsubmit = async (e) => {
   e.preventDefault();

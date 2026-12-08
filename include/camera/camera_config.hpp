@@ -54,12 +54,20 @@ namespace camera {
         std::vector<std::string> classes;   // chỉ giữ các lớp này (tên trong file nhãn), rỗng = tất cả
     };
 
+    // Lưu sự kiện (mục 'events' trong cameras.yaml)
+    struct EventsConfig {
+        std::string dir;                // thư mục lưu, rỗng = events/ của chương trình (ổ hiện tại)
+        int keepDays = 30;              // xoá ngày cũ hơn
+        int maxMb = 2048;               // vượt thì xoá ngày cũ nhất
+    };
+
     // Toàn bộ cấu hình: cameras.yaml + models/models.yaml
     struct AppConfig {
         std::vector<ModelConfig> models;    // đọc từ models.yaml, có thể rỗng
         std::vector<CameraConfig> cameras;
         std::string streamServer = "rtsp://127.0.0.1:8554";   // RTSP server nhận luồng phát (mediamtx)
         int npuMhz = 0;                 // xung nhịp NPU cố định (MHz), 0 = tự động (driver tự chỉnh)
+        EventsConfig events;
     };
 
     // path: file camera (cameras.yaml). modelsPath: file danh sách model (models/models.yaml),

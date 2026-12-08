@@ -5,6 +5,7 @@
 #include "app/camera_manager.hpp"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -37,9 +38,9 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
 }  // namespace
 
 CameraManager::CameraManager(std::string configPath, std::string modelsPath, camera::AppConfig cfg,
-                             pipeline::CameraPipeline::Options opt)
+                             pipeline::CameraPipeline::Options opt, EventStore& store)
     : path_(std::move(configPath)), modelsPath_(std::move(modelsPath)), cfg_(std::move(cfg)),
-      opt_(std::move(opt)) {}
+      opt_(std::move(opt)), store_(store) {}
 
 CameraManager::~CameraManager() {
     std::lock_guard<std::mutex> lk(mu_);
@@ -313,6 +314,27 @@ std::string CameraManager::setNpu(int mhz) {
         return err;
     }
     camera::logLine("[npu] xung nhịp: " + (mhz ? std::to_string(mhz) + " MHz" : std::string("tự động")));
+    return "";
+}
+
+std::string CameraManager::setEvents(camera::EventsConfig e) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (e.dir == store_.defaultDir()) e.dir = "";
+    if (!e.dir.empty()) {
+        bool listed = false;
+        for (const auto& m : storageMounts(store_.defaultDir())) listed = listed || m.dir == e.dir;
+        if (!listed) return "chỉ chọn được ổ trong danh sách";
+        std::error_code ec;
+        std::filesystem::create_directory(e.dir, ec);
+        if (!std::filesystem::is_directory(e.dir) || ::access(e.dir.c_str(), W_OK) != 0)
+            return "không ghi được vào " + e.dir + " (ổ chưa cấp quyền ghi cho user chạy chương trình?)";
+    }
+    camera::AppConfig next = cfg_;
+    next.events = e;
+    if (std::string err = commitLocked(next, false); !err.empty()) return err;
+    store_.configure(cfg_.events);
+    camera::logLine("[sự kiện] lưu ở " + (e.dir.empty() ? store_.defaultDir() : e.dir) + ", giữ " +
+                    std::to_string(e.keepDays) + " ngày, tối đa " + std::to_string(e.maxMb) + " MB");
     return "";
 }
 

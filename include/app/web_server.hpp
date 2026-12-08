@@ -7,6 +7,9 @@
 //   GET    /api/state                 cấu hình + số đo các camera (JSON, không có mật khẩu)
 //   GET    /api/events                log trực tiếp (Server-Sent Events)
 //   POST   /api/npu                   xung nhịp NPU (mhz, 0 = tự động), lưu vào cameras.yaml
+//   GET    /api/history               các ngày có sự kiện     GET /api/history/:date  sự kiện 1 ngày
+//   GET    /api/storage               nơi lưu sự kiện + các ổ chọn được
+//   POST   /api/storage               đổi ổ / số ngày giữ / dung lượng tối đa (dir, keep_days, max_mb)
 //   GET    /api/system                nhiệt độ, CPU, RAM, thẻ nhớ, tần số (thẻ Hệ thống)
 //   POST   /api/cameras               thêm / sửa camera (form-data)
 //   POST   /api/cameras/:name/enable  bật      POST /api/cameras/:name/disable  tắt
@@ -24,6 +27,7 @@
 
 #include "app/camera_manager.hpp"
 #include "app/event_log.hpp"
+#include "app/event_store.hpp"
 
 namespace httplib { class Server; }
 
@@ -32,7 +36,8 @@ namespace app {
 class WebServer {
 public:
     // Ném lỗi nếu không mở được cổng
-    WebServer(CameraManager& mgr, EventLog& log, std::string webDir, std::string modelsDir, int port);
+    WebServer(CameraManager& mgr, EventLog& log, EventStore& store, std::string webDir, std::string modelsDir,
+              int port);
     ~WebServer();   // dừng server, chờ luồng
 
     WebServer(const WebServer&) = delete;
@@ -45,6 +50,7 @@ private:
 
     CameraManager& mgr_;
     EventLog& log_;
+    EventStore& store_;
     const std::string webDir_, modelsDir_;
     std::unique_ptr<httplib::Server> svr_;
     std::thread thread_;

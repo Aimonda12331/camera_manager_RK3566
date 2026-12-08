@@ -2,3 +2,4 @@ build*/
 config/cameras.yaml*
 CLAUDE.md
 models/
+events/

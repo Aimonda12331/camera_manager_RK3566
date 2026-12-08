@@ -92,6 +92,25 @@
   </div>
 
   <div class="card">
+    <h3>Lưu trữ sự kiện</h3>
+    <form id="formStorage">
+      <label>Ổ lưu <select name="dir"></select></label>
+      <div class="row">
+        <label>Giữ tối đa (ngày) <input name="keep_days" type="number" min="1" max="3650" required></label>
+        <label>Dung lượng tối đa (MB) <input name="max_mb" type="number" min="10" required></label>
+      </div>
+      <p id="storageError" class="error"></p>
+      <div class="actions">
+        <span id="storageInfo" class="muted"></span>
+        <span class="grow"></span>
+        <button type="submit" class="primary">Lưu</button>
+      </div>
+    </form>
+    <p class="muted">Mặc định lưu trên ổ đang chạy chương trình. Ổ ngoài (USB / SATA / NVMe) phải được gắn vào hệ thống
+      và cho phép ghi thì mới hiện ở đây. Ổ bị rút ra thì chương trình ngừng ghi và báo, không ghi sang ổ khác.</p>
+  </div>
+
+  <div class="card">
     <h3>NPU</h3>
     <form id="formNpu" class="row npu-row">
       <label>Xung nhịp <select name="mhz"></select></label>
@@ -106,8 +125,23 @@
 <!-- ===== Các thẻ chờ làm ===== -->
 <section id="tab-events" class="tab page" hidden>
   <div class="card">
-    <h3>Sự kiện</h3>
-    <p class="muted">Chưa có. Sẽ làm: lịch sử phát hiện theo ngày / camera / lớp, kèm ảnh chụp.</p>
+    <div class="card-head">
+      <h3>Sự kiện</h3>
+      <span class="grow"></span>
+      <span id="evStatus" class="muted"></span>
+    </div>
+    <div class="row">
+      <label>Ngày <select id="evDay"></select></label>
+      <label>Camera <select id="evCam"><option value="">Tất cả</option></select></label>
+      <label>Loại <select id="evType"><option value="">Tất cả</option><option value="hit">Phát hiện</option><option value="error">Lỗi</option></select></label>
+      <label>Lớp <select id="evLabel"><option value="">Tất cả</option></select></label>
+    </div>
+    <p id="evError" class="error"></p>
+    <p id="evSummary" class="muted"></p>
+    <table>
+      <thead><tr><th>Giờ</th><th>Camera</th><th>Sự kiện</th></tr></thead>
+      <tbody id="evRows"></tbody>
+    </table>
   </div>
 </section>
 
@@ -167,5 +201,6 @@
 <script src="live.js"></script>
 <script src="settings.js"></script>
 <script src="system.js"></script>
+<script src="events.js"></script>
 </body>
 </html>

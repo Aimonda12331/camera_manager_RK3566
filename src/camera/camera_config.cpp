@@ -224,6 +224,12 @@ AppConfig loadAppConfig(const std::string& path, const std::string& modelsPath) 
                                  ": 'stream_server' phải bắt đầu bằng rtsp://");
     while (!app.streamServer.empty() && app.streamServer.back() == '/') app.streamServer.pop_back();
     app.npuMhz = optRange(root, "npu_mhz", 0, 0, 5000);   // mức có hỗ trợ không: kiểm tra lúc đặt (app/npu_freq)
+    if (const YAML::Node e = root["events"]) {   // không bắt buộc
+        if (!e.IsMap()) fail(e, "'events' phải là một khối key: value");
+        app.events.dir      = opt<std::string>(e, "dir", "");
+        app.events.keepDays = optRange(e, "keep_days", 30, 1, 3650);
+        app.events.maxMb    = optRange(e, "max_mb", 2048, 10, 10000000);
+    }
 
     // ---------- File models.yaml (chưa có file = chưa có model) ----------
     std::set<std::string> modelNames;
@@ -299,6 +305,11 @@ void saveAppConfig(const std::string& path, const AppConfig& app) {
     out << YAML::BeginMap;
     out << YAML::Key << "stream_server" << YAML::Value << app.streamServer;
     if (app.npuMhz) out << YAML::Key << "npu_mhz" << YAML::Value << app.npuMhz;
+    out << YAML::Key << "events" << YAML::Value << YAML::BeginMap;
+    if (!app.events.dir.empty()) out << YAML::Key << "dir" << YAML::Value << app.events.dir;
+    out << YAML::Key << "keep_days" << YAML::Value << app.events.keepDays;
+    out << YAML::Key << "max_mb" << YAML::Value << app.events.maxMb;
+    out << YAML::EndMap;
 
     out << YAML::Key << "cameras" << YAML::Value << YAML::BeginSeq;
     for (const auto& c : app.cameras) {

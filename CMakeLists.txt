@@ -93,6 +93,7 @@ target_compile_options(pipeline PRIVATE -Wall -Wextra)
 # Thư viện quản lý: bật / tắt / sửa camera lúc đang chạy + giao diện web (cpp-httplib)
 add_library(app STATIC
     src/app/camera_manager.cpp
+    src/app/event_store.cpp
     src/app/npu_freq.cpp
     src/app/system_info.cpp
     src/app/web_server.cpp
@@ -108,5 +109,6 @@ target_link_libraries(cam_manager PRIVATE camera decode image display detect enc
 target_compile_definitions(cam_manager PRIVATE
     DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/cameras.yaml"
     WEB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/web"
-    MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
+    MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
+    EVENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/events")
 target_compile_options(cam_manager PRIVATE -Wall -Wextra)

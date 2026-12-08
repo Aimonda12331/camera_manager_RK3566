@@ -303,6 +303,10 @@ Lưu ý:
 ```yaml
 stream_server: rtsp://127.0.0.1:8554   # RTSP server nhận luồng phát lại (mặc định như này)
 # npu_mhz: 900                         # xung nhịp NPU cố định; bỏ dòng / 0 = tự động (xem "Xung nhịp NPU")
+events:                                # lưu sự kiện (không bắt buộc, xem "Lưu sự kiện")
+  # dir: /mnt/ssd/cam-manager-events   # bỏ dòng = events/ của chương trình (ổ hiện tại)
+  keep_days: 30                        # xoá ngày cũ hơn
+  max_mb: 2048                         # vượt thì xoá ngày cũ nhất
 
 cameras:
   - name: tapo_c222
@@ -638,11 +642,12 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
   - **Trực tiếp** `#live`: 1 camera chạy thì video chiếm toàn vùng, 2 camera thì chia đôi. Khung log ở bên phải
     (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới là các camera đang tắt (nút Bật / Sửa).
     Rời thẻ này thì video được gỡ ra, không tải nữa.
-  - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt), quản lý model, xung nhịp NPU.
+  - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt), quản lý model, nơi lưu sự kiện, xung nhịp NPU.
   - **Hệ thống** `#system`: nhiệt độ chip (kèm ngưỡng hạ xung đọc từ hệ thống), CPU %, NPU (ước tính =
     lần nhận diện/giây × ms mỗi lần, vì tải NPU thật của driver cần root), RAM, thẻ nhớ, tần số NPU / bộ mã hoá /
     giải mã / GPU, thời gian máy chạy. Chỉ đọc `/api/system` khi thẻ đang mở.
-  - **Sự kiện**, **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
+  - **Sự kiện** `#events`: sự kiện đã lưu theo ngày (phát hiện + lỗi), lọc camera / loại / lớp, đếm theo lớp.
+  - **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
 - **Góc phải**: nút ☾ Tối / ☀ Sáng (nhớ trong trình duyệt; lần đầu theo cài đặt của máy). Mất kết nối thì hiện chữ đỏ.
   Màn hình hẹp thì video xếp dọc, log xuống dưới.
 - **Video:** nhúng trang WebRTC của mediamtx (`:8889/<tên camera>/`). Camera không có mục `stream`
@@ -658,6 +663,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | Các luồng của 1 camera | `pipeline/camera_pipeline.*` |
 | Giữ cấu hình + camera đang chạy (tối đa 2) | `app/camera_manager.*` |
 | Số đo của máy cho thẻ Hệ thống | `app/system_info.*` |
+| Lưu sự kiện ra file, dọn theo ngày / dung lượng, liệt kê ổ | `app/event_store.*` |
 | HTTP + API, cpp-httplib 0.18.3 (1 file header) | `app/web_server.*`, `third_party/httplib.h` |
 | Log cho web | `app/event_log.hpp`, `camera::logSink()` trong `log.hpp` |
 | Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js`, `system.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
@@ -667,6 +673,8 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | `GET /api/state` | cấu hình + số đo từng camera (JSON, không có mật khẩu) |
 | `GET /api/events` | log trực tiếp (Server-Sent Events) |
 | `POST /api/npu` | xung nhịp NPU (`mhz`, 0 = tự động), lưu vào `cameras.yaml` |
+| `GET /api/history`, `/api/history/<ngày>` | các ngày có sự kiện / sự kiện của 1 ngày |
+| `GET`, `POST /api/storage` | nơi lưu sự kiện + các ổ chọn được / đổi ổ, `keep_days`, `max_mb` |
 | `GET /api/system` | nhiệt độ, CPU, RAM, thẻ nhớ, tần số (đọc `/proc`, `/sys`) |
 | `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
 | `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
@@ -710,6 +718,39 @@ Còn thiếu / cần biết:
 - Khung log trên web hiện tài khoản + IP camera (mật khẩu đã che `***`) như log ở terminal.
 - 2 camera 2K@25 làm luồng giải mã sát giới hạn: nên đặt camera **20 fps** khi chạy 2 camera.
 - `cameras.yaml` đang có quyền `644` dù chứa mật khẩu; web giữ nguyên quyền cũ khi ghi. Nên `chmod 600`.
+
+### Lưu sự kiện
+
+Mỗi lần một lớp **xuất hiện** (vắng ≥ 3 giây rồi mới thấy lại, giống dòng "phát hiện" trong log) và mỗi
+**dòng lỗi** đều được lưu, mỗi ngày một file:
+
+```
+events/2026-12-09.jsonl
+  {"t":"14:32:05","cam":"cam_1","type":"hit","label":"person","score":82}
+  {"t":"14:40:11","cam":"cam_2","type":"error","text":"LỖI từ src: ..."}
+```
+
+- **Mặc định** lưu ở `events/` của chương trình (ổ hiện tại), giữ 30 ngày, tối đa 2048 MB.
+  Đổi ở thẻ Cài đặt → Lưu trữ sự kiện (ghi vào mục `events` của `cameras.yaml`).
+- **Dọn** lúc khởi động, mỗi giờ và khi đổi cài đặt: xoá ngày quá hạn, vượt dung lượng thì xoá ngày cũ nhất
+  (không xoá hôm nay; hôm nay một mình đã vượt thì tạm ngừng ghi và báo).
+- **Ổ ngoài** (USB / SATA / NVMe): web chỉ liệt kê ổ **đang gắn** trong hệ thống, lưu vào `<ổ>/cam-manager-events`.
+  Ổ phải cho user chạy chương trình ghi được. Web không cho gõ đường dẫn tuỳ ý (chưa có đăng nhập).
+- **Rút ổ ra**: thư mục trên ổ biến mất → chương trình **ngừng ghi và báo** (log + thẻ Sự kiện), không tự tạo
+  lại thư mục trên ổ hệ thống; cắm lại là ghi tiếp. Thư mục mặc định thì tự tạo.
+- Ghi ở **luồng riêng**: ổ chậm / treo không làm chậm luồng NPU (hàng đợi tối đa 1000 sự kiện, quá thì bỏ và đếm).
+- Chưa có ảnh chụp (bước sau).
+
+Thử (chương trình thử riêng `EventStore` trên thư mục tạm + API trên bản sao cấu hình):
+
+| Tình huống | Kết quả |
+|---|---|
+| File ngày 100 ngày trước / 5 ngày trước, giữ 30 ngày | Xoá / giữ; file lạ trong thư mục không đụng tới |
+| Tổng vượt 10 MB | Xoá ngày cũ nhất tới khi dưới giới hạn |
+| Rút ổ → ghi → cắm lại | Ngừng ghi, báo 1 lần, không tạo lại thư mục; cắm lại ghi tiếp |
+| Hôm nay một mình vượt giới hạn | Ngừng ghi, báo "đã đầy giới hạn" |
+| `GET /api/history/../../etc/passwd` | Không đọc được gì |
+| `POST /api/storage` thư mục ngoài danh sách / `keep_days`=0 / `max_mb`=chữ | Từ chối |
 
 ### Xung nhịp NPU
 

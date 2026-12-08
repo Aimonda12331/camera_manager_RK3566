@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "app/event_store.hpp"
 #include "camera/camera_config.hpp"
 #include "detect/detector.hpp"
 #include "pipeline/camera_pipeline.hpp"
@@ -31,7 +32,7 @@ public:
     static constexpr int kMaxRunning = 2;
 
     CameraManager(std::string configPath, std::string modelsPath, camera::AppConfig cfg,
-                  pipeline::CameraPipeline::Options opt);
+                  pipeline::CameraPipeline::Options opt, EventStore& store);
     ~CameraManager();   // dừng mọi camera
 
     CameraManager(const CameraManager&) = delete;
@@ -55,6 +56,9 @@ public:
     std::string removeModel(const std::string& name, std::vector<std::string>* oldFiles);
     // Xung nhịp NPU (MHz, 0 = tự động): đặt lên NPU trước, được mới ghi vào cameras.yaml
     std::string setNpu(int mhz);
+    // Nơi lưu sự kiện + giới hạn. e.dir phải là thư mục của một ổ trong storageMounts()
+    // (web không được chọn đường dẫn tuỳ ý); thư mục mặc định ghi vào cấu hình là "".
+    std::string setEvents(camera::EventsConfig e);
 
 private:
     std::string commitLocked(const camera::AppConfig& next, bool modelsChanged);
@@ -68,6 +72,7 @@ private:
     const std::string modelsPath_;   // models/models.yaml
     camera::AppConfig cfg_;
     const pipeline::CameraPipeline::Options opt_;
+    EventStore& store_;
 
     std::map<std::string, std::string> errors_;   // lỗi lần chạy gần nhất của từng camera
 
