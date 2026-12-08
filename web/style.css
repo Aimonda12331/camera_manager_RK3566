@@ -21,6 +21,9 @@ body { margin: 0; font: 14px/1.5 system-ui, sans-serif; color: var(--text); back
 header, footer { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--panel);
                  border-bottom: 1px solid var(--border); }
 footer { border-top: 1px solid var(--border); border-bottom: 0; flex-wrap: wrap; }
+/* Thanh trên ghim ở đầu trang: màn hình hẹp cả trang cuộn, vẫn thấy thanh thẻ (đè lên video) */
+header { position: sticky; top: 0; z-index: 10; }
+header button { white-space: nowrap; }
 .muted { color: var(--muted); font-size: 13px; }
 
 /* Logo: ô biểu tượng màu chủ đạo + chữ, vạch ngăn với thanh thẻ */
@@ -32,8 +35,9 @@ footer { border-top: 1px solid var(--border); border-bottom: 0; flex-wrap: wrap;
 .brand-name b { color: var(--accent); font-weight: 700; }
 
 /* Thanh thẻ: mỗi thẻ là một <section class="tab">, chỉ thẻ đang chọn hiện */
-nav { display: flex; gap: 4px; flex-wrap: wrap; }
-nav a { padding: 4px 12px; border-radius: 6px; color: var(--text2); text-decoration: none; }
+/* Thẻ luôn một dòng; thiếu chỗ thì vuốt ngang thay vì xuống dòng */
+nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+nav a { white-space: nowrap; padding: 4px 12px; border-radius: 6px; color: var(--text2); text-decoration: none; }
 nav a:hover { background: var(--hover); }
 nav a.active { background: var(--accent); color: var(--on-accent); }
 .tab { flex: 1; min-height: 0; }
