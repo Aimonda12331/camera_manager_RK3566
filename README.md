@@ -139,7 +139,7 @@ Các thành phần:
 - **`createDetector(cfg)`** (factory): bảng `"yolov5" → Yolov5Detector`. Thêm model mới chỉ cần:
   1. Viết 1 file `xxx_detector.cpp` (lớp con của `Detector`, chỉ phần giải output).
   2. Thêm 1 dòng đăng ký `"xxx"` vào factory.
-  3. Thêm model qua web (Quản lý model) hoặc khai báo trong `models/models.yaml`.
+  3. Thêm model qua web (thẻ Cài đặt) hoặc khai báo trong `models/models.yaml`.
 - **`DetectWorker`**: luồng NPU riêng. Luồng giải mã đặt ảnh vào **ô chứa khung mới nhất** (ghi đè ảnh cũ);
   NPU chậm thì chỉ bỏ ảnh đã giải mã, không mất GOP.
 
@@ -633,16 +633,19 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 
 - **Chạy:** như cũ (mediamtx + `./build/cam_manager`), rồi mở `http://<IP của Pi>:8080/`.
   Đổi cổng bằng biến môi trường `CAM_WEB_PORT`.
-- **Bố cục:** 1 camera chạy thì video chiếm toàn vùng, 2 camera thì chia đôi. Khung log ở bên phải
-  (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới có nút "Thêm camera"
-  (ẩn khi đã đủ 2), "Quản lý model" và các camera đang tắt (nút Bật / Sửa).
+- **Thẻ** (đổi theo địa chỉ `#live`, `#settings`..., tải lại trang vẫn đúng thẻ):
+  - **Trực tiếp** `#live`: 1 camera chạy thì video chiếm toàn vùng, 2 camera thì chia đôi. Khung log ở bên phải
+    (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới là các camera đang tắt (nút Bật / Sửa).
+    Rời thẻ này thì video được gỡ ra, không tải nữa.
+  - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt) và quản lý model.
+  - **Sự kiện**, **Hệ thống**, **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
   Màn hình hẹp thì video xếp dọc, log xuống dưới.
 - **Video:** nhúng trang WebRTC của mediamtx (`:8889/<tên camera>/`). Camera không có mục `stream`
   thì ô video chỉ hiện chữ.
 - **Cách sửa cấu hình:** ghi ra `cameras.yaml.tmp` → đọc lại bằng `loadAppConfig()` (kiểm tra y như lúc
   khởi động) → hợp lệ mới thay `cameras.yaml`, bản cũ chép sang `cameras.yaml.bak`. Chỉ camera bị đổi
   khởi động lại. **Chú thích `#` trong file sẽ mất** khi web ghi lại.
-- **Model** (nút "Quản lý model"): thêm, sửa, bỏ. Mọi thứ nằm trong thư mục `models/` của chương trình,
+- **Model** (thẻ Cài đặt): thêm, sửa, bỏ. Mọi thứ nằm trong thư mục `models/` của chương trình,
   xem mục "Thư mục model" bên dưới.
 
 | Thành phần | File |
@@ -651,7 +654,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | Giữ cấu hình + camera đang chạy (tối đa 2) | `app/camera_manager.*` |
 | HTTP + API, cpp-httplib 0.18.3 (1 file header) | `app/web_server.*`, `third_party/httplib.h` |
 | Log cho web | `app/event_log.hpp`, `camera::logSink()` trong `log.hpp` |
-| Trang web | `web/index.html`, `web/app.js`, `web/style.css` |
+| Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
 
 | API | Việc |
 |---|---|
