@@ -40,16 +40,14 @@ function showTab() {
 async function refresh() {
   try {
     state = await api('GET', '/api/state');
+    $('conn').hidden = true;
     render();
   } catch (e) {
-    $('summary').textContent = 'mất kết nối tới cam_manager';
+    $('conn').hidden = false;
   }
 }
 
 function render() {
-  const running = state.cameras.filter((c) => c.running);
-  const npu = running.reduce((a, c) => a + (c.stats && c.stats.hasNpu ? c.stats.npuFps : 0), 0);
-  $('summary').textContent = `${running.length}/${state.maxRunning} camera đang chạy · NPU tổng ${npu} lần/giây`;
   for (const fn of renderers) {
     try {
       fn(currentTab());
@@ -58,6 +56,18 @@ function render() {
     }
   }
 }
+
+// ---------- Sáng / tối: nhớ lựa chọn trong trình duyệt, lần đầu theo cài đặt của máy ----------
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $('themeBtn').textContent = t === 'dark' ? '☀ Sáng' : '☾ Tối';
+}
+applyTheme(localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+$('themeBtn').onclick = () => {
+  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('theme', t);
+  applyTheme(t);
+};
 
 window.addEventListener('hashchange', showTab);
 // Chạy sau khi mọi file của các thẻ đã nạp xong

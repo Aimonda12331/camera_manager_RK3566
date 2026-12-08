@@ -3,12 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cam-manager</title>
+<title>CamManager</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <strong>cam-manager</strong>
+  <a class="brand" href="#live">
+    <span class="brand-mark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/>
+      </svg>
+    </span>
+    <span class="brand-name">Cam<b>Manager</b></span>
+  </a>
   <nav id="tabs">
     <a href="#live">Trực tiếp</a>
     <a href="#settings">Cài đặt</a>
@@ -17,7 +25,8 @@
     <a href="#test">Thử nghiệm</a>
   </nav>
   <span class="grow"></span>
-  <span id="summary" class="muted"></span>
+  <span id="conn" class="error" hidden>mất kết nối tới cam_manager</span>
+  <button id="themeBtn" title="Đổi giao diện sáng / tối"></button>
 </header>
 
 <!-- ===== Thẻ Trực tiếp: video + log ===== -->
@@ -94,7 +103,9 @@
 <section id="tab-system" class="tab page" hidden>
   <div class="card">
     <h3>Hệ thống</h3>
-    <p class="muted">Chưa có. Sẽ làm: nhiệt độ chip, CPU, NPU, RAM, dung lượng thẻ nhớ.</p>
+    <div id="sysGrid" class="metrics"></div>
+    <p class="muted">NPU: ước tính từ chương trình (số lần nhận diện mỗi giây × thời gian mỗi lần),
+      vì tải NPU thật của driver chỉ đọc được bằng root.</p>
   </div>
 </section>
 
@@ -144,5 +155,6 @@
 <script src="app.js"></script>
 <script src="live.js"></script>
 <script src="settings.js"></script>
+<script src="system.js"></script>
 </body>
 </html>

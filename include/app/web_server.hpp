@@ -6,6 +6,7 @@
 //   GET    /                          trang web (thư mục web/)
 //   GET    /api/state                 cấu hình + số đo các camera (JSON, không có mật khẩu)
 //   GET    /api/events                log trực tiếp (Server-Sent Events)
+//   GET    /api/system                nhiệt độ, CPU, RAM, thẻ nhớ, tần số (thẻ Hệ thống)
 //   POST   /api/cameras               thêm / sửa camera (form-data)
 //   POST   /api/cameras/:name/enable  bật      POST /api/cameras/:name/disable  tắt
 //   DELETE /api/cameras/:name         xoá khỏi cấu hình

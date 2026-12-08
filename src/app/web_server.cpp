@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "app/json_util.hpp"
+#include "app/system_info.hpp"
 #include "camera/log.hpp"
 
 namespace app {
@@ -96,6 +97,10 @@ void WebServer::routes() {
     });
 
     // Log trực tiếp: gửi các dòng còn giữ, rồi mỗi dòng mới ngay khi có
+    s.Get("/api/system", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(systemJson(), "application/json");
+    });
+
     s.Get("/api/events", [this](const httplib::Request& req, httplib::Response& res) {
         uint64_t last = 0;
         if (req.has_header("Last-Event-ID")) last = std::strtoull(req.get_header_value("Last-Event-ID").c_str(), nullptr, 10);

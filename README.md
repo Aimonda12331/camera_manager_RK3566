@@ -638,7 +638,11 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
     (lọc theo camera, dòng "phát hiện ..." màu xanh, lỗi màu đỏ). Thanh dưới là các camera đang tắt (nút Bật / Sửa).
     Rời thẻ này thì video được gỡ ra, không tải nữa.
   - **Cài đặt** `#settings`: bảng camera (Thêm / Sửa / Bật / Tắt) và quản lý model.
-  - **Sự kiện**, **Hệ thống**, **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
+  - **Hệ thống** `#system`: nhiệt độ chip (kèm ngưỡng hạ xung đọc từ hệ thống), CPU %, NPU (ước tính =
+    lần nhận diện/giây × ms mỗi lần, vì tải NPU thật của driver cần root), RAM, thẻ nhớ, tần số NPU / bộ mã hoá /
+    giải mã / GPU, thời gian máy chạy. Chỉ đọc `/api/system` khi thẻ đang mở.
+  - **Sự kiện**, **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
+- **Góc phải**: nút ☾ Tối / ☀ Sáng (nhớ trong trình duyệt; lần đầu theo cài đặt của máy). Mất kết nối thì hiện chữ đỏ.
   Màn hình hẹp thì video xếp dọc, log xuống dưới.
 - **Video:** nhúng trang WebRTC của mediamtx (`:8889/<tên camera>/`). Camera không có mục `stream`
   thì ô video chỉ hiện chữ.
@@ -652,14 +656,16 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 |---|---|
 | Các luồng của 1 camera | `pipeline/camera_pipeline.*` |
 | Giữ cấu hình + camera đang chạy (tối đa 2) | `app/camera_manager.*` |
+| Số đo của máy cho thẻ Hệ thống | `app/system_info.*` |
 | HTTP + API, cpp-httplib 0.18.3 (1 file header) | `app/web_server.*`, `third_party/httplib.h` |
 | Log cho web | `app/event_log.hpp`, `camera::logSink()` trong `log.hpp` |
-| Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
+| Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js`, `system.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
 
 | API | Việc |
 |---|---|
 | `GET /api/state` | cấu hình + số đo từng camera (JSON, không có mật khẩu) |
 | `GET /api/events` | log trực tiếp (Server-Sent Events) |
+| `GET /api/system` | nhiệt độ, CPU, RAM, thẻ nhớ, tần số (đọc `/proc`, `/sys`) |
 | `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
 | `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
 | `DELETE /api/cameras/<tên>` | xoá khỏi cấu hình |
