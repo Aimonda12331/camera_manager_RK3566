@@ -708,8 +708,10 @@ Còn thiếu / cần biết:
 
 - **Chưa có đăng nhập (bước G)**: ai vào được cổng 8080 đều xem và sửa được cấu hình. Chỉ dùng trong LAN
   hoặc Tailscale, không mở cổng ra Internet.
-- **Chưa xem bằng trình duyệt thật**: Pi không có trình duyệt hay trình chạy JS. Mới kiểm tra bằng `curl`
-  (API, trang, file tĩnh trả 200) và đọc lại code JS.
+- **Đã xem trên Chrome (Windows, LAN)**: video WebRTC, khung + nhãn, dòng FPS/NPU, số đo, khung log đều hiện đúng.
+  Hai lỗi chỉ lộ ra trên trình duyệt đã sửa: khai báo trùng biến làm cả `app.js` không chạy (`d29a94b`),
+  video cao quá màn hình đè lên thanh dưới (`abcc844`). Chưa thử hết các form (thêm camera, tải model) trên trình duyệt.
+- Khung log trên web hiện tài khoản + IP camera (mật khẩu đã che `***`) như log ở terminal.
 - 2 camera 2K@25 làm luồng giải mã sát giới hạn: nên đặt camera **20 fps** khi chạy 2 camera.
 - `cameras.yaml` đang có quyền `644` dù chứa mật khẩu; web giữ nguyên quyền cũ khi ghi. Nên `chmod 600`.
 
