@@ -57,6 +57,7 @@ struct Running {
     std::atomic<uint64_t> frames{0}, keyframes{0}, bytes{0};   // khung nén nhận được
     std::atomic<uint64_t> decoded{0};                          // khung đã giải mã ra NV12
     std::atomic<uint64_t> rgaUs{0}, rgaCount{0};               // tổng thời gian RGA (µs), số lần
+    std::atomic<uint64_t> outFps{0}, npuFps{0};                // số đo giây trước, vẽ lên stream
     bool snapshotDone = false;                                 // chỉ dùng trên luồng giải mã
 
     std::mutex detMu;                                          // bảo vệ lastDets
@@ -68,7 +69,7 @@ struct Running {
     //   stream hủy          → đóng kết nối RTSP
     //   detector hủy tiếp   → luồng NPU dừng, không còn ai ghi lastDets / setBoxes
     //   rồi mới tới preview, toPreview và các biến ở trên.
-    std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11)
+    std::unique_ptr<image::RgaResizer> toPreview;    // NV12 → BGRX 640x360 (hiển thị X11), chỉ có khi có preview
     std::unique_ptr<display::X11Preview> preview;    // cửa sổ X11, chỉ có khi CAM_PREVIEW=1
     std::unique_ptr<pipeline::DetectWorker> detector;// luồng NPU, chỉ có khi camera có 'model'
     std::unique_ptr<pipeline::StreamOutput> stream;  // phát lại, chỉ có khi camera có 'stream'
@@ -86,7 +87,7 @@ void saveSnapshot(const std::string& dir, const std::string& name, const decode:
     if (decode::writeNv12(d, src)) camera::logLine("[" + name + "] đã lưu " + src);
 
     const std::string p = base + "_preview_" + std::to_string(kPreviewW) + "x" + std::to_string(kPreviewH) + ".bgrx";
-    if (r.toPreview->writeRaw(p)) camera::logLine("[" + name + "] đã lưu " + p);
+    if (r.toPreview && r.toPreview->writeRaw(p)) camera::logLine("[" + name + "] đã lưu " + p);
 
     if (r.detector) {
         const detect::InputSpec in = r.detector->detector().input();
@@ -173,20 +174,18 @@ int main(int argc, char* argv[]) {
         Running* p = r.get();   // lambda giữ con trỏ thô; r sống tới cuối main nên an toàn
         const std::string name = c.name;
 
-        try {
-            r->toPreview = std::make_unique<image::RgaResizer>(
-                kPreviewW, kPreviewH, image::PixelFormat::BGRX8888, image::Fit::Stretch);
-        } catch (const std::exception& e) {
-            camera::logLine("[" + c.name + "] " + e.what(), true);
-            continue;
-        }
+        // Ảnh preview (RGA ~7 ms/khung) chỉ tạo khi có cửa sổ X11, không bật thì không tốn gì
         if (wantPreview) {
             try {   // preview lỗi thì vẫn chạy camera bình thường
+                r->toPreview = std::make_unique<image::RgaResizer>(
+                    kPreviewW, kPreviewH, image::PixelFormat::BGRX8888, image::Fit::Stretch);
                 r->preview = std::make_unique<display::X11Preview>(
                     c.name, kPreviewW, kPreviewH,
                     previewSink ? std::string(previewSink) : display::X11Preview::defaultSink());
             } catch (const std::exception& e) {
                 camera::logLine("[" + c.name + "] " + e.what(), true);
+                r->preview.reset();
+                r->toPreview.reset();
             }
         }
 
@@ -242,19 +241,24 @@ int main(int argc, char* argv[]) {
             double ms = 0;
             bool okDet = true;
             if (p->detector) {
-                okDet = p->detector->submit(v, d.ptsNs);
+                okDet = p->detector->submit(v);
                 ms += p->detector->lastRgaMs();
             }
-            bool okPrev = p->toPreview->process(v);
-            ms += p->toPreview->lastMs();
-            if (okDet && okPrev) {
+            // Ảnh preview: chỉ khi cửa sổ còn mở (đóng cửa sổ thì thôi resize)
+            const bool wantPrev = p->preview && p->preview->alive();
+            bool okPrev = false;
+            if (wantPrev) {
+                okPrev = p->toPreview->process(v);
+                ms += p->toPreview->lastMs();
+            }
+            if ((p->detector || wantPrev) && okDet && (okPrev || !wantPrev)) {
                 p->rgaUs += static_cast<uint64_t>(ms * 1000);
                 p->rgaCount++;
             }
 
             // Đưa ảnh BGRX 640x360 lên cửa sổ. CPU đọc dma-buf RGA vừa ghi →
             // phải đồng bộ cache trước (beginCpuAccess) rồi mới copy.
-            if (okPrev && p->preview && p->preview->alive()) {
+            if (okPrev) {
                 const image::DmaBuffer& b = p->toPreview->buffer();
                 const image::ImageView o = p->toPreview->output();
                 b.beginCpuAccess();
@@ -269,7 +273,9 @@ int main(int argc, char* argv[]) {
                     std::lock_guard<std::mutex> lk(p->detMu);
                     dets = p->lastDets;
                 }
-                p->stream->push(v, d.ptsNs, dets);
+                const std::string info = "FPS " + std::to_string(p->outFps.load()) +
+                                         (p->detector ? "  NPU " + std::to_string(p->npuFps.load()) : "");
+                p->stream->push(v, d.ptsNs, dets, info);
             }
 
             if (p->snapshotDone) return;
@@ -277,8 +283,8 @@ int main(int argc, char* argv[]) {
             camera::logLine("[" + name + "] khung đầu tiên: " +
                             std::to_string(d.width) + "x" + std::to_string(d.height) +
                             " NV12 fd=" + std::to_string(d.fd) +
-                            "  RGA preview " + std::to_string(p->toPreview->lastMs()) + " ms" +
-                            (p->detector ? ", model " + std::to_string(p->detector->lastRgaMs()) + " ms" : ""));
+                            (okPrev ? "  RGA preview " + std::to_string(p->toPreview->lastMs()) + " ms" : "") +
+                            (p->detector ? "  RGA model " + std::to_string(p->detector->lastRgaMs()) + " ms" : ""));
             if (snapshotDir) saveSnapshot(snapshotDir, name, d, *p);
         };
         try {
@@ -291,13 +297,13 @@ int main(int argc, char* argv[]) {
         // ----- Luồng nhận: chỉ đếm + chuyển khung nén sang luồng giải mã -----
         // start() luôn thành công: camera tắt lúc đầu thì source tự thử lại.
         r->src = std::make_unique<camera::RtspSource>(c);
-        bool ok = r->src->start([p](const camera::EncodedFrame& f) {
+        r->src->start([p](const camera::EncodedFrame& f) {
             p->frames++;
             p->bytes += f.data.size();
             if (f.keyframe) p->keyframes++;
             p->worker->submit(f);   // copy vào hàng đợi, không chặn
         });
-        if (ok) running.push_back(std::move(r));
+        running.push_back(std::move(r));
     }
 
     if (running.empty()) {
@@ -343,6 +349,7 @@ int main(int argc, char* argv[]) {
                 uint64_t n = r->detector->takeDone();
                 uint64_t us = r->detector->takeNpuUs();
                 uint64_t skip = r->detector->takeDropped();
+                r->npuFps = n;
                 char npu[16];
                 std::snprintf(npu, sizeof(npu), "%.1f", n ? us / 1000.0 / n : 0.0);
                 std::string objs;
@@ -359,6 +366,7 @@ int main(int argc, char* argv[]) {
                 uint64_t n = r->stream->takeFrames();
                 uint64_t us = r->stream->takeUs();
                 uint64_t ob = r->stream->takeBytes();
+                r->outFps = n;
                 char ms[16];
                 std::snprintf(ms, sizeof(ms), "%.1f", n ? us / 1000.0 / n : 0.0);
                 camera::logLine("[" + r->src->config().name + "]   out=" + std::to_string(n) + " fps  " + ms +

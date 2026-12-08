@@ -161,12 +161,11 @@ void RtspSource::onPadAdded(GstElement*, GstPad* pad, gpointer user) {
 // start(): chỉ tạo luồng. Việc kết nối (kể cả thất bại) nằm trong run(),
 // nên camera đang tắt lúc khởi động cũng không sao: run() sẽ thử lại.
 // -----------------------------------------------------------------------------
-bool RtspSource::start(FrameCallback cb) {
-    if (running_) return true;
+void RtspSource::start(FrameCallback cb) {
+    if (running_) return;
     cb_ = std::move(cb);
     running_ = true;
     thread_ = std::thread(&RtspSource::run, this);
-    return true;
 }
 
 // -----------------------------------------------------------------------------

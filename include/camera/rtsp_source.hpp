@@ -34,7 +34,7 @@ public:
     RtspSource(const RtspSource&) = delete;
     RtspSource& operator=(const RtspSource&) = delete;
 
-    bool start(FrameCallback cb);   // chạy luồng: kết nối, đọc khung, tự kết nối lại
+    void start(FrameCallback cb);   // chạy luồng: kết nối, đọc khung, tự kết nối lại
     void stop();                    // dừng luồng, giải phóng pipeline
 
     const CameraConfig& config() const { return cfg_; }

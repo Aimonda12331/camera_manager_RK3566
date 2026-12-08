@@ -172,8 +172,7 @@ cam-manager/
 │   ├── camera_config.hpp       # CameraConfig, ModelConfig, AppConfig, loadAppConfig()
 │   ├── encoded_frame.hpp       # struct EncodedFrame (1 khung H.264/H.265 đã nén)
 │   ├── rtsp_source.hpp         # class RtspSource
-│   ├── log.hpp                 # logLine(): in log an toàn khi nhiều luồng
-│   └── frame_stats.hpp         # (trống, chưa làm)
+│   └── log.hpp                 # logLine(): in log an toàn khi nhiều luồng
 ├── include/decode/
 │   └── mpp_decoder.hpp         # class MppDecoder, struct DecodedFrame (NV12), writeNv12()
 ├── include/image/
@@ -198,8 +197,7 @@ cam-manager/
 │   ├── main.cpp                # đọc config → nạp model → mỗi camera 3 luồng → in thống kê
 │   ├── camera/
 │   │   ├── camera_config.cpp   # đọc + kiểm tra YAML
-│   │   ├── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
-│   │   └── frame_stats.cpp     # (trống, chưa làm)
+│   │   └── rtsp_source.cpp     # pipeline GStreamer, watchdog, kết nối lại
 │   ├── decode/
 │   │   └── mpp_decoder.cpp     # giải mã H.264/H.265 bằng MPP (không phụ thuộc GStreamer)
 │   ├── image/
@@ -482,7 +480,7 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   mỗi khung: decode_put_packet → decode_get_frame
      ├─ info change (lần đầu / đổi độ phân giải): tạo buffer group DRM, giới hạn 24 buffer,
      │                                            gửi INFO_CHANGE_READY
-     ├─ khung lỗi / discard: bỏ qua, đếm errors()
+     ├─ khung lỗi / discard: bỏ qua
      └─ khung tốt: DecodedFrame {width, height, horStride, verStride, fd (dma-buf), ptr, ptsNs}
   ```
 - `DecodedFrame` **chỉ hợp lệ trong callback**. Sau đó buffer quay về pool của MPP.
@@ -520,7 +518,7 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
     RGA resize và đổi màu NV12 → RGB/BGRX **trong cùng một lượt**.
   - `Fit::Letterbox`: `scale = min(640/w, 640/h)`, ảnh nằm giữa, phần đệm màu xám 114.
     Phần đệm được tô bằng CPU **một lần** khi nguồn đổi kích thước, vì mỗi khung RGA chỉ ghi vào vùng ảnh.
-    Có `scale()`, `padX()`, `padY()` để sau này đổi tọa độ khung nhận diện về ảnh gốc.
+    Có `rectX/Y/W/H()` và `srcWidth/Height()` để đổi tọa độ khung nhận diện về ảnh gốc.
   - Các giá trị rect đều làm tròn chẵn, vì YUV420 yêu cầu vậy. Stride đích căn lề 16 điểm ảnh.
 - `main`: mỗi camera có `toYolo` (RGB888 640×640 letterbox) và `toPreview` (BGRX8888 640×360 stretch).
   Cả hai đều khai báo trước `src`, để luồng của `src` dừng trước rồi mới hủy chúng. In thêm `rga=` ms/khung.
@@ -595,8 +593,8 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
 - Thiết kế: xem [Thiết kế nhận diện](#thiết-kế-nhận-diện-module-detect-đã-làm-ở-bước-12). Tóm tắt:
   `main` và luồng NPU chỉ biết giao diện `Detector`; mỗi model chỉ viết phần giải output;
   phần chung (nạp `.rknn`, chạy NPU, NMS, nhãn) viết một lần.
-- **Config**: thêm mục `models` và trường `model` cho camera. `loadAppConfig()` trả về cả model lẫn camera
-  (`loadCameraConfig()` vẫn giữ). Không kiểm tra `type` trong config: danh sách loại model nằm ở factory,
+- **Config**: thêm mục `models` và trường `model` cho camera. `loadAppConfig()` trả về cả model lẫn camera.
+  Không kiểm tra `type` trong config: danh sách loại model nằm ở factory,
   nên thêm model không phải sửa phần đọc config.
 - **`RknnModel`**: nạp file, đọc kích thước vào/ra **từ chính model** (`rknn_query`), nhận ảnh qua
   `rknn_create_mem_from_fd` (RGA ghi, NPU đọc thẳng, CPU không chạm). `dup()` dùng `rknn_dup_context`

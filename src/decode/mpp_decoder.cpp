@@ -16,7 +16,7 @@
 // Lưu ý độ trễ: put/get là bất đồng bộ. Ngay sau khi put, khung thường chưa giải
 // mã xong, nên ảnh của khung N thường được lấy ra ở lần gọi decode() thứ N+1
 // (trễ 1 khung, ~40 ms ở 25 fps). Muốn bỏ độ trễ này thì cần một luồng riêng
-// chờ decode_get_frame (làm sau, khi ghép RGA/NPU).
+// chờ decode_get_frame.
 // =============================================================================
 
 #include "decode/mpp_decoder.hpp"
@@ -117,7 +117,6 @@ MppDecoder::~MppDecoder() {
 bool MppDecoder::decode(const uint8_t* data, size_t size, int64_t ptsNs, const FrameCallback& cb) {
     // Gói không có ảnh (chỉ SEI...) → bỏ qua, nhưng vẫn lấy khung đã xong ra
     if (!hasVclNal(data, size, h265_)) {
-        ++skipped_;
         drainFrames(cb);
         return true;
     }
@@ -125,16 +124,12 @@ bool MppDecoder::decode(const uint8_t* data, size_t size, int64_t ptsNs, const F
     MppPacket pkt = nullptr;
     // mpp_packet_init chỉ "bọc" con trỏ, không copy. decode_put_packet sẽ copy
     // vào bộ nhớ của MPP khi nhận thành công, nên data chỉ cần sống tới hết hàm này.
-    if (mpp_packet_init(&pkt, const_cast<uint8_t*>(data), size) != MPP_OK) {
-        ++errors_;
-        return false;
-    }
+    if (mpp_packet_init(&pkt, const_cast<uint8_t*>(data), size) != MPP_OK) return false;
     mpp_packet_set_pts(pkt, ptsNs);
 
     bool accepted = false;
-    // Chờ tối đa ~50 ms. Không chờ lâu hơn vì hàm này chạy trên luồng nhận khung:
-    // nếu decoder kẹt (ví dụ luồng 4:4:4 mà phần cứng không hỗ trợ), chờ lâu sẽ
-    // làm chậm cả việc nhận khung.
+    // Chờ tối đa ~50 ms. Không chờ lâu hơn: nếu decoder kẹt (ví dụ luồng 4:4:4 mà
+    // phần cứng không hỗ trợ), chờ lâu sẽ làm đầy hàng đợi giải mã và mất khung.
     for (int tries = 0; tries < 50; ++tries) {
         if (asApi(mpi_)->decode_put_packet(asCtx(ctx_), pkt) == MPP_OK) {
             accepted = true;
@@ -147,7 +142,6 @@ bool MppDecoder::decode(const uint8_t* data, size_t size, int64_t ptsNs, const F
     mpp_packet_deinit(&pkt);
 
     if (!accepted) {
-        ++errors_;
         // Chỉ báo lần đầu của mỗi đợt kẹt, tránh in mỗi khung một dòng
         if (!stalled_)
             camera::logLine("[mpp] decoder không nhận gói dữ liệu (hàng đợi đầy). "
@@ -177,7 +171,6 @@ void MppDecoder::drainFrames(const FrameCallback& cb) {
         } else if (mpp_frame_get_errinfo(frame) || mpp_frame_get_discard(frame)) {
             // Khung hỏng: thường gặp ngay sau khi kết nối (bắt đầu giữa chừng,
             // thiếu khung tham chiếu) hoặc khi mạng rớt gói. Bỏ qua.
-            ++errors_;
         } else if (MppBuffer buf = mpp_frame_get_buffer(frame)) {
             DecodedFrame f;
             f.width     = static_cast<int>(mpp_frame_get_width(frame));
@@ -189,7 +182,6 @@ void MppDecoder::drainFrames(const FrameCallback& cb) {
             f.size      = mpp_buffer_get_size(buf);
             f.ptsNs     = mpp_frame_get_pts(frame);
 
-            ++framesOut_;
             if (cb) cb(f);
         }
         // Khung EOS (không có buffer) rơi vào đây và chỉ cần giải phóng

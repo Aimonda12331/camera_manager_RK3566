@@ -42,7 +42,7 @@ StreamOutput::StreamOutput(const std::string& name, const camera::StreamConfig& 
                     std::to_string(cfg.height) + " → " + url_);
 }
 
-void StreamOutput::draw(const std::vector<detect::Detection>& dets) {
+void StreamOutput::draw(const std::vector<detect::Detection>& dets, const std::string& info) {
     const image::ImageView o = rga_.output();
     const image::DmaBuffer& b = rga_.buffer();
     image::Nv12Painter painter(b.data(), o.width, o.height, o.wstride, o.hstride);
@@ -65,17 +65,22 @@ void StreamOutput::draw(const std::vector<detect::Detection>& dets) {
         const int ly = y1 - th >= 0 ? y1 - th : y1;
         painter.label(x1, ly, text, textScale_, 0xFFFFFF, color);
     }
+
+    // "FPS 25  NPU 16" ở góc trên phải (góc trái đã có đồng hồ của camera), chữ trắng nền đen
+    if (!info.empty())
+        painter.label(o.width - image::Nv12Painter::labelWidth(info, textScale_), 0, info, textScale_,
+                      0xFFFFFF, 0x000000);
 }
 
 bool StreamOutput::push(const image::ImageView& nv12, int64_t ptsNs,
-                        const std::vector<detect::Detection>& dets) {
+                        const std::vector<detect::Detection>& dets, const std::string& info) {
     const auto t0 = std::chrono::steady_clock::now();
     if (!rga_.process(nv12)) return false;
 
     // CPU vẽ lên dma-buf RGA vừa ghi: đồng bộ cache trước và sau
-    if (!dets.empty()) {
+    if (!dets.empty() || !info.empty()) {
         rga_.buffer().beginCpuAccess(true);
-        draw(dets);
+        draw(dets, info);
         rga_.buffer().endCpuAccess(true);
     }
 
@@ -88,7 +93,6 @@ bool StreamOutput::push(const image::ImageView& nv12, int64_t ptsNs,
                                     pub_.push(data, size, key);
                                     bytes_ += size;
                                 });
-    connected_ = pub_.connected();
     frames_++;
     us_ += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());

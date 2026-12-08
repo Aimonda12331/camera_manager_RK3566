@@ -43,8 +43,6 @@ public:
     // Khung tiếp theo sẽ là IDR (vd khi người xem / server vừa kết nối lại)
     void requestKeyframe();
 
-    const EncoderConfig& config() const { return cfg_; }
-
 private:
     void* importFd(int fd, size_t size);   // MppBuffer của fd, import 1 lần rồi dùng lại
 

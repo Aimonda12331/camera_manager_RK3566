@@ -35,7 +35,6 @@ public:
     // Kích thước ảnh vào (NHWC uint8)
     int inputWidth() const { return inW_; }
     int inputHeight() const { return inH_; }
-    int inputChannels() const { return inC_; }
 
     // Thông tin các output (dims, fmt, zp, scale)
     size_t numOutputs() const { return outAttrs_.size(); }
@@ -55,7 +54,6 @@ public:
         Outputs& operator=(const Outputs&) = delete;
         bool ok() const { return ok_; }
         const int8_t* data(size_t i) const { return static_cast<const int8_t*>(outs_[i].buf); }
-        size_t size(size_t i) const { return outs_[i].size; }
 
     private:
         rknn_context ctx_;
@@ -64,13 +62,10 @@ public:
     };
     Outputs outputs() const { return Outputs(ctx_, outAttrs_.size()); }
 
-    const std::string& path() const { return path_; }
-
 private:
-    RknnModel(const RknnModel& base, rknn_context dupCtx);   // dùng bởi dup()
+    explicit RknnModel(rknn_context dupCtx);   // dùng bởi dup()
     void queryIo();
 
-    std::string path_;
     rknn_context ctx_ = 0;
     rknn_tensor_attr inAttr_{};
     std::vector<rknn_tensor_attr> outAttrs_;

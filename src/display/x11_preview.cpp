@@ -97,7 +97,6 @@ bool X11Preview::push(const uint8_t* bgrx, int strideBytes) {
         alive_ = false;
         return false;
     }
-    ++pushed_;
     return true;
 }
 

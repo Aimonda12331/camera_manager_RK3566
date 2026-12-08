@@ -30,7 +30,7 @@ std::string dimsStr(const rknn_tensor_attr& a) {
 
 }  // namespace
 
-RknnModel::RknnModel(const std::string& path) : path_(path) {
+RknnModel::RknnModel(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("không mở được model: " + path);
     std::vector<char> blob((std::istreambuf_iterator<char>(f)), {});
@@ -59,8 +59,7 @@ RknnModel::RknnModel(const std::string& path) : path_(path) {
                     std::to_string(inC_) + "  ra " + std::to_string(outAttrs_.size()) + ": " + outs);
 }
 
-RknnModel::RknnModel(const RknnModel& base, rknn_context dupCtx)
-    : path_(base.path_), ctx_(dupCtx) {
+RknnModel::RknnModel(rknn_context dupCtx) : ctx_(dupCtx) {
     queryIo();
 }
 
@@ -68,7 +67,7 @@ std::unique_ptr<RknnModel> RknnModel::dup() const {
     rknn_context in = ctx_, out = 0;
     int ret = rknn_dup_context(&in, &out);
     if (ret != RKNN_SUCC) throw std::runtime_error("rknn_dup_context lỗi " + std::to_string(ret));
-    return std::unique_ptr<RknnModel>(new RknnModel(*this, out));
+    return std::unique_ptr<RknnModel>(new RknnModel(out));
 }
 
 void RknnModel::queryIo() {

@@ -258,8 +258,4 @@ AppConfig loadAppConfig(const std::string& path) {
     return app;
 }
 
-std::vector<CameraConfig> loadCameraConfig(const std::string& path) {
-    return loadAppConfig(path).cameras;
-}
-
 }  // namespace camera

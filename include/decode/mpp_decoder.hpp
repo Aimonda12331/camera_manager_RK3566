@@ -63,11 +63,6 @@ public:
     // Trả về false nếu MPP từ chối gói dữ liệu.
     bool decode(const uint8_t* data, size_t size, int64_t ptsNs, const FrameCallback& cb);
 
-    // Thống kê (đọc từ luồng gọi decode)
-    uint64_t framesOut() const { return framesOut_; }   // khung giải mã thành công
-    uint64_t errors()    const { return errors_; }      // khung lỗi / bị bỏ
-    uint64_t skipped()   const { return skipped_; }     // gói không có ảnh (chỉ SEI...), không đưa vào MPP
-
 private:
     void drainFrames(const FrameCallback& cb);   // lấy hết khung MPP đã giải mã xong
     void handleInfoChange(void* frame);          // lần đầu hoặc khi đổi độ phân giải
@@ -78,10 +73,6 @@ private:
 
     bool h265_ = true;        // codec đang dùng, để nhận biết loại NAL
     bool stalled_ = false;    // đang trong đợt decoder không nhận gói (để không spam log)
-
-    uint64_t framesOut_ = 0;
-    uint64_t errors_ = 0;
-    uint64_t skipped_ = 0;
 };
 
 // Ghi 1 khung NV12 ra file, bỏ phần đệm stride → file chuẩn width x height.

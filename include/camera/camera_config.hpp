@@ -62,7 +62,4 @@ namespace camera {
 
     AppConfig loadAppConfig(const std::string& path);
 
-    // Giữ lại cho code cũ: chỉ trả về danh sách camera
-    std::vector<CameraConfig> loadCameraConfig(const std::string& path);
-
 }   // namespace camera 

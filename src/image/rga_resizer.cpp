@@ -33,7 +33,6 @@ int toRgaFormat(PixelFormat f) {
     switch (f) {
         case PixelFormat::NV12:     return RK_FORMAT_YCbCr_420_SP;
         case PixelFormat::RGB888:   return RK_FORMAT_RGB_888;
-        case PixelFormat::BGR888:   return RK_FORMAT_BGR_888;
         case PixelFormat::BGRX8888: return RK_FORMAT_BGRX_8888;
     }
     return RK_FORMAT_RGB_888;
@@ -53,21 +52,10 @@ inline int even(int v) { return v & ~1; }   // làm tròn xuống số chẵn (Y
 int bytesPerPixel(PixelFormat f) {
     switch (f) {
         case PixelFormat::NV12:     return 1;   // mặt Y
-        case PixelFormat::RGB888:
-        case PixelFormat::BGR888:   return 3;
+        case PixelFormat::RGB888:   return 3;
         case PixelFormat::BGRX8888: return 4;
     }
     return 3;
-}
-
-const char* formatName(PixelFormat f) {
-    switch (f) {
-        case PixelFormat::NV12:     return "NV12";
-        case PixelFormat::RGB888:   return "RGB888";
-        case PixelFormat::BGR888:   return "BGR888";
-        case PixelFormat::BGRX8888: return "BGRX8888";
-    }
-    return "?";
 }
 
 // -----------------------------------------------------------------------------
@@ -113,19 +101,15 @@ void RgaResizer::computeLayout(int srcW, int srcH) {
         rectX_ = rectY_ = 0;
         rectW_ = dstW_;
         rectH_ = dstH_;
-        scale_ = static_cast<float>(dstW_) / srcW;
-        padX_ = padY_ = 0;
         return;
     }
 
     // Letterbox: thu nhỏ theo cạnh "chật" hơn để ảnh nằm trọn trong khung đích
-    scale_ = std::min(static_cast<float>(dstW_) / srcW, static_cast<float>(dstH_) / srcH);
-    rectW_ = even(static_cast<int>(srcW * scale_ + 0.5f));
-    rectH_ = even(static_cast<int>(srcH * scale_ + 0.5f));
+    const float scale = std::min(static_cast<float>(dstW_) / srcW, static_cast<float>(dstH_) / srcH);
+    rectW_ = even(static_cast<int>(srcW * scale + 0.5f));
+    rectH_ = even(static_cast<int>(srcH * scale + 0.5f));
     rectX_ = even((dstW_ - rectW_) / 2);
     rectY_ = even((dstH_ - rectH_) / 2);
-    padX_ = rectX_;
-    padY_ = rectY_;
 
     // Tô cả khung đích bằng màu đệm (vùng ảnh sẽ bị RGA ghi đè ngay sau đó)
     buf_.beginCpuAccess(true);

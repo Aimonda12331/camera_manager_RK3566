@@ -31,18 +31,20 @@ public:
     StreamOutput(const std::string& name, const camera::StreamConfig& cfg, const std::string& url);
 
     // Gọi trên luồng giải mã cho mỗi khung. dets: kết quả nhận diện gần nhất
-    // (tọa độ theo ảnh nv12). false nếu RGA / mã hóa lỗi.
-    bool push(const image::ImageView& nv12, int64_t ptsNs, const std::vector<detect::Detection>& dets);
+    // (tọa độ theo ảnh nv12). info: chữ vẽ ở góc trên phải (rỗng = không vẽ).
+    // false nếu RGA / mã hóa lỗi.
+    bool push(const image::ImageView& nv12, int64_t ptsNs, const std::vector<detect::Detection>& dets,
+              const std::string& info);
 
     // Thống kê, gọi từ luồng nào cũng được
     uint64_t takeFrames() { return frames_.exchange(0); }
     uint64_t takeBytes() { return bytes_.exchange(0); }
     uint64_t takeUs() { return us_.exchange(0); }   // tổng µs (RGA + vẽ + mã hóa)
-    bool connected() const { return connected_; }
+    bool connected() const { return pub_.connected(); }
     const std::string& url() const { return url_; }
 
 private:
-    void draw(const std::vector<detect::Detection>& dets);
+    void draw(const std::vector<detect::Detection>& dets, const std::string& info);
 
     std::string name_, url_;
     image::RgaResizer rga_;
@@ -51,7 +53,6 @@ private:
     int thick_, textScale_;   // độ dày viền, cỡ chữ theo chiều cao video
 
     std::atomic<uint64_t> frames_{0}, bytes_{0}, us_{0};
-    std::atomic<bool> connected_{false};
 };
 
 }  // namespace pipeline

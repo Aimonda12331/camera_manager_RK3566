@@ -44,7 +44,7 @@ void DetectWorker::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-bool DetectWorker::submit(const image::ImageView& nv12, int64_t ptsNs) {
+bool DetectWorker::submit(const image::ImageView& nv12) {
     // Chọn slot trống: không phải ảnh đang chờ, không phải ảnh NPU đang đọc.
     // Có 3 slot nên luôn còn ít nhất 1.
     int idx = 0;
@@ -56,7 +56,6 @@ bool DetectWorker::submit(const image::ImageView& nv12, int64_t ptsNs) {
     // RGA ghi ngoài khóa: slot này chỉ luồng giải mã đụng tới cho tới khi publish
     if (!slots_[idx]->process(nv12)) return false;
     lastRgaMs_ = slots_[idx]->lastMs();
-    pts_[idx] = ptsNs;
     lastWritten_ = idx;
 
     {
@@ -94,7 +93,6 @@ void DetectWorker::run() {
         map.rectH = s.rectH();
 
         Result r;
-        r.ptsNs = pts_[idx];
         r.srcW = map.srcW;
         r.srcH = map.srcH;
         auto t0 = std::chrono::steady_clock::now();

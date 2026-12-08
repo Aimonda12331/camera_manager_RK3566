@@ -30,13 +30,11 @@ namespace image {
 enum class PixelFormat {
     NV12,       // YUV420SP: Y (w*h) + UV xen kẽ (w*h/2), 1.5 byte/điểm
     RGB888,     // R G B,     3 byte/điểm (đầu vào YOLO)
-    BGR888,     // B G R,     3 byte/điểm (OpenCV)
     BGRX8888,   // B G R X,   4 byte/điểm (hiển thị X11)
 };
 
 // Số byte của 1 điểm ảnh trên một dòng (với NV12 là của mặt Y)
 int bytesPerPixel(PixelFormat f);
-const char* formatName(PixelFormat f);
 
 // Mô tả một ảnh nằm trong dma-buf (không sở hữu bộ nhớ)
 struct ImageView {
@@ -66,11 +64,6 @@ public:
     ImageView output() const;
     const DmaBuffer& buffer() const { return buf_; }
 
-    // Thông số letterbox của lần process() gần nhất (Stretch: scale theo trục x, pad = 0)
-    float scale() const { return scale_; }
-    int padX() const { return padX_; }
-    int padY() const { return padY_; }
-
     // Vùng ảnh nằm trong ảnh đích + kích thước nguồn của lần process() gần nhất.
     // Đổi tọa độ đích → nguồn: xNguồn = (x - rectX) * srcWidth / rectW (đúng cho cả Stretch và Letterbox)
     int rectX() const { return rectX_; }
@@ -97,8 +90,6 @@ private:
 
     int lastSrcW_ = 0, lastSrcH_ = 0;          // để biết khi nào phải tính lại layout
     int rectX_ = 0, rectY_ = 0, rectW_ = 0, rectH_ = 0;   // vùng ảnh nằm trong đích
-    float scale_ = 1.f;
-    int padX_ = 0, padY_ = 0;
     double lastMs_ = 0;
     bool loggedError_ = false;
 };

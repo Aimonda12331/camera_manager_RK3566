@@ -28,7 +28,6 @@ find_path(RKNN_INCLUDE rknn_api.h PATHS ${RK_PREFIX}/include NO_DEFAULT_PATH REQ
 add_library(camera STATIC
     src/camera/camera_config.cpp
     src/camera/rtsp_source.cpp
-    src/camera/frame_stats.cpp
 )
 target_include_directories(camera PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(camera PUBLIC PkgConfig::GST yaml-cpp Threads::Threads)

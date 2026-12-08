@@ -40,7 +40,6 @@ class DetectWorker {
 public:
     struct Result {
         std::vector<detect::Detection> dets;   // tọa độ ảnh gốc
-        int64_t ptsNs = -1;                    // pts của khung đã nhận diện
         int srcW = 0, srcH = 0;                // kích thước ảnh gốc
         double npuMs = 0;                      // thời gian detect() (NPU + hậu xử lý)
     };
@@ -56,7 +55,7 @@ public:
 
     // Gọi từ luồng giải mã (chỉ MỘT luồng). RGA ảnh NV12 thành ảnh vào model rồi
     // đặt vào ô mới nhất. Không chờ NPU. false nếu RGA lỗi.
-    bool submit(const image::ImageView& nv12, int64_t ptsNs);
+    bool submit(const image::ImageView& nv12);
 
     // Ghi ảnh vào model vừa submit() ra file (gọi trên luồng giải mã, sau submit)
     bool writeLastInput(const std::string& path) const;
@@ -81,7 +80,6 @@ private:
     ResultCallback onResult_;
 
     std::array<std::unique_ptr<image::RgaResizer>, kSlots> slots_;
-    std::array<int64_t, kSlots> pts_{};
     int lastWritten_ = -1;     // slot submit() ghi gần nhất (chỉ luồng giải mã dùng)
     double lastRgaMs_ = 0;
 

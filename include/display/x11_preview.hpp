@@ -68,7 +68,6 @@ private:
     GstElement* pipeline_ = nullptr;
     GstElement* appsrc_ = nullptr;
     bool alive_ = false;
-    uint64_t pushed_ = 0;
 
     std::mutex boxMu_;
     std::vector<Box> boxes_;
