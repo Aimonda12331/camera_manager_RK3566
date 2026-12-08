@@ -84,9 +84,10 @@ add_library(pipeline STATIC
     src/pipeline/decode_worker.cpp
     src/pipeline/detect_worker.cpp
     src/pipeline/stream_output.cpp
+    src/pipeline/camera_pipeline.cpp
 )
 target_include_directories(pipeline PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(pipeline PUBLIC camera decode image detect encode Threads::Threads)
+target_link_libraries(pipeline PUBLIC camera decode image display detect encode Threads::Threads)
 target_compile_options(pipeline PRIVATE -Wall -Wextra)
 
 # Chương trình chính
