@@ -28,17 +28,11 @@ const std::map<std::string, Maker>& makers() {
 
 }  // namespace
 
-std::vector<std::string> supportedTypes() {
-    std::vector<std::string> out;
-    for (const auto& kv : makers()) out.push_back(kv.first);
-    return out;
-}
-
 std::unique_ptr<Detector> createDetector(const camera::ModelConfig& cfg) {
     auto it = makers().find(cfg.type);
     if (it == makers().end()) {
         std::string list;
-        for (const auto& t : supportedTypes()) list += (list.empty() ? "" : ", ") + t;
+        for (const auto& kv : makers()) list += (list.empty() ? "" : ", ") + kv.first;
         throw std::runtime_error("model '" + cfg.name + "': type '" + cfg.type +
                                  "' chưa hỗ trợ, chỉ nhận: " + list);
     }

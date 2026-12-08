@@ -132,19 +132,16 @@ CameraConfig parseCamera(const YAML::Node& n) {
     }
     c.model = opt<std::string>(n, "model", "");   // kiểm tra tên có tồn tại ở loadAppConfig
 
-    // Mục 'stream' (không bắt buộc): có là bật phát lại, 'enabled: false' để tạm tắt
+    // Mục 'stream' (không bắt buộc): có là bật phát lại
     if (const YAML::Node s = n["stream"]) {
         if (!s.IsMap()) fail(s, "'stream' phải là một khối key: value");
         StreamConfig& st = c.stream;
-        st.enabled     = opt<bool>(s, "enabled", true);
+        st.enabled     = true;
         st.width       = optRange(s, "width", 1280, 160, 3840);
         st.height      = optRange(s, "height", 720, 120, 2160);
         st.fps         = optRange(s, "fps", 15, 1, 60);
         st.bitrateKbps = optRange(s, "bitrate_kbps", 2000, 100, 20000);
-        st.path        = opt<std::string>(s, "path", c.name);
         if (st.width % 2 || st.height % 2) fail(s, "'stream' width/height phải là số chẵn");
-        if (st.path.empty() || st.path.find_first_of(" /?#") != std::string::npos)
-            fail(s["path"] ? s["path"] : s, "'path' không được rỗng hoặc chứa khoảng trắng, /, ?, #");
     }
     return c;
 }
@@ -233,7 +230,7 @@ AppConfig loadAppConfig(const std::string& path) {
                                                      ": 'cameras' phải là danh sách (mỗi camera bắt đầu bằng -)");
     if (list.size() == 0)   throw std::runtime_error(path + ": 'cameras' đang trống");
 
-    std::set<std::string> names, devices, streamPaths;
+    std::set<std::string> names, devices;
 
     for (std::size_t i = 0; i < list.size(); ++i) {
         CameraConfig c;
@@ -252,8 +249,6 @@ AppConfig loadAppConfig(const std::string& path) {
             throw std::runtime_error(path + ": trùng tên camera '" + c.name + "'");
         if (c.type == SourceType::Usb && !devices.insert(c.device).second)
             throw std::runtime_error(path + ": hai camera cùng dùng " + c.device);
-        if (c.stream.enabled && !streamPaths.insert(c.stream.path).second)
-            throw std::runtime_error(path + ": hai camera cùng phát lên path '" + c.stream.path + "'");
 
         app.cameras.push_back(std::move(c));
     }

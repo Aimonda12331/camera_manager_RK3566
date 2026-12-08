@@ -11,12 +11,10 @@
 
 namespace pipeline {
 
-DecodeWorker::DecodeWorker(std::string name, const std::string& codec, FrameCallback onFrame,
-                           size_t queueCapacity)
+DecodeWorker::DecodeWorker(std::string name, const std::string& codec, FrameCallback onFrame)
     : name_(std::move(name)),
       dec_(codec),                     // ném lỗi ở đây thì chưa có luồng nào được tạo
-      onFrame_(std::move(onFrame)),
-      queue_(queueCapacity) {
+      onFrame_(std::move(onFrame)) {
     thread_ = std::thread(&DecodeWorker::run, this);
 }
 

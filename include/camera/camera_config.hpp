@@ -11,11 +11,10 @@ namespace camera {
 
     // Phát lại video đã vẽ khung (mã hóa H.264, đẩy lên RTSP server)
     struct StreamConfig {
-        bool enabled = false;           // có mục 'stream' trong camera thì bật
+        bool enabled = false;           // có mục 'stream' trong camera thì bật, phát lên <stream_server>/<tên camera>
         int width = 1280, height = 720; // kích thước video phát (chẵn)
         int fps = 15;                   // fps dự kiến (cho bộ điều khiển bitrate)
         int bitrateKbps = 2000;
-        std::string path;               // đường dẫn trên server, mặc định = tên camera
     };
 
     struct CameraConfig {

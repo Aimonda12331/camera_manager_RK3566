@@ -300,7 +300,6 @@ Mỗi camera mở một cửa sổ 640×360. Đó là ảnh RGA thu nhỏ từ k
 | `CAM_PREVIEW=1` | Mở cửa sổ xem trước |
 | `CAM_PREVIEW_SINK="..."` | Thay `ximagesink` bằng sink khác, ví dụ `"jpegenc ! multifilesink location=/tmp/p_%03d.jpg"` để thử khi không có X11 |
 | `CAM_SNAPSHOT_DIR=/tmp` | Lưu khung đầu tiên (ảnh gốc NV12 và 2 ảnh RGA) ra file |
-| `CAM_TEST_SLOW_MS=100` | Chỉ để thử: ngủ thêm N ms mỗi khung trên luồng giải mã, giả lập xử lý chậm |
 
 Lưu ý:
 - Không thấy cửa sổ: xem ở **màn hình thứ hai** hoặc phía sau cửa sổ MobaXterm, tìm biểu tượng
@@ -337,13 +336,11 @@ cameras:
     codec: h265                   # h264 | h265
     latency_ms: 200               # 0..5000
     model: coco                   # bỏ trống = không nhận diện
-    stream:                       # phát lại video đã vẽ khung (bỏ mục này = không phát)
+    stream:                       # phát lên <stream_server>/<tên camera> (bỏ mục này = không phát)
       width: 1280                 # 160..3840, số chẵn (khác tỉ lệ camera thì có viền đen)
       height: 720                 # 120..2160, số chẵn
       fps: 15                     # fps dự kiến, cho bộ điều khiển bitrate
       bitrate_kbps: 2000          # 100..20000
-      # path: tapo_c222           # đường dẫn trên server, mặc định = tên camera
-      # enabled: false            # tạm tắt mà không xóa mục
     enabled: true
 
   - name: usb_c310
@@ -370,7 +367,6 @@ Khi chia sẻ, hãy tạo một file mẫu `config/cameras.example.yaml` dùng m
 | Hợp lệ | URL phải bắt đầu bằng `rtsp://` và không chứa `user:pass@` |
 | Không trùng | Hai camera cùng `name`, hai model cùng `name`, hoặc hai camera USB cùng `device` |
 | Tham chiếu | `model: coc` mà không có model `coc` trong mục `models` → lỗi |
-| Không trùng path phát | Hai camera cùng `stream.path` → lỗi |
 
 Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng**, ví dụ:
 
@@ -585,7 +581,7 @@ Mỗi lỗi đều báo kèm **tên file, số thứ tự camera và số dòng*
   | Tình huống | Kết quả |
   |---|---|
   | Tapo 2560×1440, bình thường | 15 fps, `q=2–3`, `drop=0`, CPU khoảng 11% của 1 nhân, Ctrl+C thoát sạch |
-  | `CAM_TEST_SLOW_MS=100` (mỗi khung mất khoảng 115 ms) | Luồng nhận **không bị ảnh hưởng**: vẫn `online`, 27 gói/s, `reconnect=0`. Hàng đợi đầy (`q=8`) → bỏ tới khung I → giải mã tiếp. Trung bình khoảng 2,5 fps, ảnh không vỡ |
+  | `CAM_TEST_SLOW_MS=100` (mỗi khung mất khoảng 115 ms; biến chỉ để thử, đã gỡ sau đó) | Luồng nhận **không bị ảnh hưởng**: vẫn `online`, 27 gói/s, `reconnect=0`. Hàng đợi đầy (`q=8`) → bỏ tới khung I → giải mã tiếp. Trung bình khoảng 2,5 fps, ảnh không vỡ |
 
 - **Ghi chú cho bước NPU:** bài thử chậm cho thấy nếu bỏ khung ở **trước** bộ giải mã, mỗi lần đầy là mất
   cả một GOP (Tapo khoảng 2 s). Vì vậy NPU **không** chạy trên luồng giải mã. Luồng giải mã (nhanh, 15 fps)

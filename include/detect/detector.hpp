@@ -80,7 +80,4 @@ protected:
 // hoặc không nạp được model.
 std::unique_ptr<Detector> createDetector(const camera::ModelConfig& cfg);
 
-// Các loại model đang hỗ trợ, vd "yolov5" (để in log / báo lỗi)
-std::vector<std::string> supportedTypes();
-
 }  // namespace detect

@@ -22,9 +22,9 @@ class DmaBuffer {
 public:
     DmaBuffer() = default;
     // Cấp phát size byte. Ném std::runtime_error nếu lỗi.
-    // Mặc định heap "system-dma32": vùng nhớ dưới 4 GB, vì RGA2 trên RK3566
+    // Dùng heap "system-dma32": vùng nhớ dưới 4 GB, vì RGA2 trên RK3566
     // chỉ truy cập được địa chỉ 32 bit.
-    explicit DmaBuffer(size_t size, const char* heap = "/dev/dma_heap/system-dma32");
+    explicit DmaBuffer(size_t size);
     ~DmaBuffer();
 
     // Giữ fd và vùng mmap → cấm copy, cho phép move

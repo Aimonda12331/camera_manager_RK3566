@@ -24,7 +24,8 @@
 
 namespace image {
 
-DmaBuffer::DmaBuffer(size_t size, const char* heap) {
+DmaBuffer::DmaBuffer(size_t size) {
+    const char* heap = "/dev/dma_heap/system-dma32";
     int heapFd = ::open(heap, O_RDWR | O_CLOEXEC);
     if (heapFd < 0)
         throw std::runtime_error(std::string("DmaBuffer: không mở được ") + heap + ": " +

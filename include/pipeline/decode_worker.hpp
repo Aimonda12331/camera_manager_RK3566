@@ -36,13 +36,10 @@ class DecodeWorker {
 public:
     using FrameCallback = std::function<void(const decode::DecodedFrame&)>;
 
-    static constexpr size_t kDefaultQueue = 8;   // ~0,5 s ở 15 fps
-
     // name: tên camera (để in log). codec: "h264" | "h265".
     // onFrame: gọi trên LUỒNG GIẢI MÃ cho mỗi khung NV12 ra.
     // Ném std::runtime_error nếu MPP khởi tạo lỗi (chưa tạo luồng nào).
-    DecodeWorker(std::string name, const std::string& codec, FrameCallback onFrame,
-                 size_t queueCapacity = kDefaultQueue);
+    DecodeWorker(std::string name, const std::string& codec, FrameCallback onFrame);
     ~DecodeWorker();   // = stop()
 
     DecodeWorker(const DecodeWorker&) = delete;
@@ -65,7 +62,7 @@ private:
     std::string name_;
     decode::MppDecoder dec_;           // chỉ dùng trên luồng giải mã
     FrameCallback onFrame_;
-    BoundedQueue<camera::EncodedFrame> queue_;
+    BoundedQueue<camera::EncodedFrame> queue_{8};   // ~0,5 s ở 15 fps
 
     bool waitKeyframe_ = false;        // chỉ dùng trên luồng nhận (trong submit)
     std::atomic<uint64_t> dropped_{0};

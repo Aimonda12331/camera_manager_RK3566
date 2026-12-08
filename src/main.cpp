@@ -132,11 +132,6 @@ int main(int argc, char* argv[]) {
     // camera (ảnh giải mã NV12 + ảnh sau RGA) ra file, kiểm tra ảnh có đúng không
     const char* snapshotDir = std::getenv("CAM_SNAPSHOT_DIR");
 
-    // CAM_TEST_SLOW_MS=60 : ngủ thêm N ms mỗi khung trên luồng giải mã, giả lập việc
-    // nặng để thử luồng nhận không bị chặn và cơ chế bỏ khung tới khung I
-    const char* slowEnv = std::getenv("CAM_TEST_SLOW_MS");
-    const int slowMs = slowEnv ? std::atoi(slowEnv) : 0;
-
     // CAM_PREVIEW=1 : mở cửa sổ xem trước cho mỗi camera qua X11 (MobaXterm)
     // CAM_PREVIEW_SINK : thay ximagesink bằng sink khác (để thử khi không có X11)
     const char* previewEnv = std::getenv("CAM_PREVIEW");
@@ -224,14 +219,14 @@ int main(int argc, char* argv[]) {
         if (c.stream.enabled) {
             try {
                 r->stream = std::make_unique<pipeline::StreamOutput>(
-                    name, c.stream, app.streamServer + "/" + c.stream.path);
+                    name, c.stream, app.streamServer + "/" + c.name);
             } catch (const std::exception& e) {
                 camera::logLine("[" + c.name + "] phát lại lỗi: " + e.what() + " → chạy không phát", true);
             }
         }
 
         // ----- Luồng giải mã: mỗi khung NV12 từ MPP → RGA → NPU + preview + phát lại -----
-        auto onDecoded = [p, name, snapshotDir, slowMs](const decode::DecodedFrame& d) {
+        auto onDecoded = [p, name, snapshotDir](const decode::DecodedFrame& d) {
             p->decoded++;
 
             // Mô tả buffer NV12 của MPP cho RGA (zero-copy: chỉ truyền fd)
@@ -276,8 +271,6 @@ int main(int argc, char* argv[]) {
                 }
                 p->stream->push(v, d.ptsNs, dets);
             }
-
-            if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
 
             if (p->snapshotDone) return;
             p->snapshotDone = true;
