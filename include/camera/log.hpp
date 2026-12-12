@@ -1,7 +1,8 @@
 #pragma once
+#include <unistd.h>
+
+#include <cerrno>
 #include <functional>
-#include <iostream>
-#include <mutex>
 #include <string>
 
 namespace camera {
@@ -13,12 +14,22 @@ namespace camera {
         return sink;
     }
 
-    // Nhiều luồng cùng in -> phải khóa nếu ko sẽ lần vào nhau
+    // In 1 dòng ra terminal + gửi cho logSink (web, lưu sự kiện).
     // toSink = false: chỉ in ra terminal (vd dòng thống kê mỗi giây)
+    //
+    // KHÔNG khoá chung: mỗi dòng ghi bằng MỘT lệnh write() nên các luồng in cùng lúc
+    // không bị lẫn chữ vào nhau. Nếu terminal chậm / bị tạm dừng (SSH, lỡ bấm Ctrl+S)
+    // thì chỉ luồng đang in phải chờ, các luồng khác (NPU, giải mã...) không bị kéo theo.
+    // logSink tự khoá bên trong (EventLog, EventStore).
     inline void logLine(const std::string& msg, bool error = false, bool toSink = true) {
-        static std::mutex mu;
-        std::lock_guard<std::mutex> lock(mu);
-        (error ? std::cerr : std::cout) << msg << std::endl;
+        const std::string line = msg + '\n';
+        const int fd = error ? STDERR_FILENO : STDOUT_FILENO;
+        for (size_t off = 0; off < line.size();) {   // write() có thể ghi thiếu, ghi nốt phần còn lại
+            const ssize_t n = ::write(fd, line.data() + off, line.size() - off);
+            if (n < 0 && errno == EINTR) continue;   // bị tín hiệu (Ctrl+C) cắt ngang: ghi lại
+            if (n <= 0) break;                       // terminal đã đóng: bỏ qua, chương trình vẫn chạy
+            off += static_cast<size_t>(n);
+        }
         if (toSink && logSink()) logSink()(msg, error);
     }
 }

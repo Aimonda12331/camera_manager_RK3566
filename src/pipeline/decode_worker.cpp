@@ -25,7 +25,7 @@ void DecodeWorker::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-bool DecodeWorker::submit(const camera::EncodedFrame& f) {
+bool DecodeWorker::submit(camera::EncodedFrame&& f) {
     // Đang chờ khung I: khung P không giải mã đúng được nữa (thiếu khung nó tham chiếu)
     if (waitKeyframe_) {
         if (!f.keyframe) {
@@ -36,8 +36,7 @@ bool DecodeWorker::submit(const camera::EncodedFrame& f) {
         camera::logLine("[" + name_ + "] có khung I, giải mã tiếp");
     }
 
-    camera::EncodedFrame copy = f;     // vài chục KB / khung, copy nhanh
-    if (!queue_.tryPush(std::move(copy))) {
+    if (!queue_.tryPush(std::move(f))) {   // đầy thì f không bị lấy mất (tryPush chỉ move khi nhận)
         ++dropped_;
         if (!queue_.closed()) {
             waitKeyframe_ = true;

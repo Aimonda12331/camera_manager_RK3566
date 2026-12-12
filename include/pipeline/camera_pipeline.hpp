@@ -124,7 +124,7 @@ private:
     // THỨ TỰ QUAN TRỌNG: thành viên bị hủy theo thứ tự NGƯỢC khai báo.
     //   src hủy đầu tiên    → luồng nhận dừng, không còn ai gọi worker->submit()
     //   worker hủy kế tiếp  → luồng giải mã dừng, không còn ai dùng stream, detector->submit(), preview
-    //   stream hủy          → đóng kết nối RTSP
+    //   stream hủy          → dừng luồng mã hóa, đóng kết nối RTSP
     //   detector hủy tiếp   → luồng NPU dừng, không còn ai ghi lastDets / setBoxes
     //   rồi mới tới preview, toPreview và các biến ở trên.
     std::unique_ptr<image::RgaResizer> toPreview_;    // NV12 → BGRX 640x360, chỉ có khi có preview

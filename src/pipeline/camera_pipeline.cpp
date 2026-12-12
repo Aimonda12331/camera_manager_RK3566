@@ -134,11 +134,11 @@ CameraPipeline::CameraPipeline(const camera::CameraConfig& cfg, std::unique_ptr<
     // ----- Luồng nhận: chỉ đếm + chuyển khung nén sang luồng giải mã -----
     // start() luôn thành công: camera tắt lúc đầu thì source tự thử lại.
     src_ = std::make_unique<camera::RtspSource>(cfg_);
-    src_->start([this](const camera::EncodedFrame& f) {
+    src_->start([this](camera::EncodedFrame&& f) {
         frames_++;
         bytes_ += f.data.size();
         if (f.keyframe) keyframes_++;
-        worker_->submit(f);   // copy vào hàng đợi, không chặn
+        worker_->submit(std::move(f));   // chuyển vào hàng đợi (không copy), không chặn
     });
 }
 
@@ -277,7 +277,8 @@ void CameraPipeline::onDecoded(const decode::DecodedFrame& d) {
         b.endCpuAccess();
     }
 
-    // Phát lại: vẽ kết quả nhận diện GẦN NHẤT (NPU chạy song song nên có thể trễ 1-2 khung)
+    // Phát lại: giao ảnh + kết quả nhận diện GẦN NHẤT (NPU chạy song song nên có thể trễ 1-2 khung)
+    // cho luồng mã hóa. Chỉ tốn RGA chép ảnh (~2-3 ms), không chờ mã hóa.
     if (stream_) {
         std::vector<detect::Detection> dets;
         {
@@ -291,7 +292,7 @@ void CameraPipeline::onDecoded(const decode::DecodedFrame& d) {
         }
         const std::string info = "FPS " + std::to_string(outFps_.load()) +
                                  (detector_ ? "  NPU " + std::to_string(npuFps_.load()) : "");
-        stream_->push(v, d.ptsNs, dets, zones, info);
+        stream_->submit(v, d.ptsNs, std::move(dets), std::move(zones), info);
     }
 
     if (snapshotDone_) return;
@@ -382,10 +383,12 @@ void CameraPipeline::tick() {
         const uint64_t us = stream_->takeUs();
         s.outKbit = stream_->takeBytes() * 8 / 1000;
         s.outMs = s.outFps ? us / 1000.0 / s.outFps : 0.0;
+        const uint64_t replaced = stream_->takeReplaced();
         s.streaming = stream_->connected();
         outFps_ = s.outFps;
+        // thay = ảnh chờ phát bị ảnh mới ghi đè vì bộ mã hóa chưa kịp lấy
         camera::logLine("[" + name + "]   out=" + std::to_string(s.outFps) + " fps  " + avgMs(us, s.outFps) +
-                        " ms  " + std::to_string(s.outKbit) + " kbit/s  " +
+                        " ms  thay=" + std::to_string(replaced) + "  " + std::to_string(s.outKbit) + " kbit/s  " +
                         (s.streaming ? "đang phát " + stream_->url() : "chưa nối được server"), false, false);
     }
 

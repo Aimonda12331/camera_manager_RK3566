@@ -268,7 +268,7 @@ bool RtspSource::readLoop() {
                 gotFrame   = true;
                 connected_ = true;   // có khung thật mới tính là online
                 lastFrame  = clock::now();
-                if (cb_) cb_(f);     // callback chạy trên luồng này → phải xử lý nhanh
+                if (cb_) cb_(std::move(f));   // callback chạy trên luồng này → phải xử lý nhanh
             }
             gst_sample_unref(sample);
         }

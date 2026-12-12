@@ -19,13 +19,14 @@ namespace camera {
 // khi lỗi hoặc mất tín hiệu. Mỗi object chạy một luồng riêng.
 //
 //   RtspSource src(cfg);
-//   src.start([](const EncodedFrame& f) { ... });   // gọi trên luồng của src
+//   src.start([](EncodedFrame&& f) { ... });   // gọi trên luồng của src, f được chuyển giao (move)
 //   ...
 //   src.stop();                                      // hoặc để destructor tự gọi
 class RtspSource {
 public:
     // Hàm được gọi mỗi khi có khung mới (chạy trên luồng riêng của source)
-    using FrameCallback = std::function<void(const EncodedFrame&)>;
+    // f được giao hẳn cho callback: muốn giữ lại thì std::move(f), không phải copy
+    using FrameCallback = std::function<void(EncodedFrame&& f)>;
 
     explicit RtspSource(CameraConfig cfg);
     ~RtspSource();

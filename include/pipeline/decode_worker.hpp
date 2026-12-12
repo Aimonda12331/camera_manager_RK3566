@@ -6,7 +6,7 @@
 //   luồng nhận (RtspSource)            luồng giải mã (DecodeWorker)
 //   ───────────────────────            ──────────────────────────────────────────
 //   khung nén ──submit()──► hàng đợi ──► MppDecoder ──► onFrame(DecodedFrame)
-//              (copy, không chặn)  (8 khung)            (RGA, preview... chạy ở đây)
+//              (move, không chặn)  (8 khung)            (RGA, preview... chạy ở đây)
 //
 // Vì sao tách luồng: trước đây giải mã + RGA chạy ngay trong callback của luồng
 // nhận. Thêm việc nặng (NPU ~55 ms / khung) vào đó sẽ làm luồng nhận đứng chờ,
@@ -45,9 +45,9 @@ public:
     DecodeWorker(const DecodeWorker&) = delete;
     DecodeWorker& operator=(const DecodeWorker&) = delete;
 
-    // Gọi từ luồng nhận (chỉ MỘT luồng). Copy khung vào hàng đợi, không chặn.
-    // false nếu khung bị bỏ (hàng đợi đầy hoặc đang chờ khung I).
-    bool submit(const camera::EncodedFrame& f);
+    // Gọi từ luồng nhận (chỉ MỘT luồng). Chuyển khung vào hàng đợi (move, không copy),
+    // không chặn. false nếu khung bị bỏ (hàng đợi đầy hoặc đang chờ khung I).
+    bool submit(camera::EncodedFrame&& f);
 
     // Dừng luồng giải mã, bỏ các khung còn trong hàng đợi. Gọi nhiều lần được.
     void stop();

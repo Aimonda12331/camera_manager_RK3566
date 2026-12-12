@@ -14,6 +14,8 @@ Chương trình C++ quản lý camera cho hệ thống camera AI trên **Orange 
 
 ---
 
+> Hiệu năng, Debug / Release, các luồng và những chỗ đã tối ưu: xem [README_HIEU_NANG.md](README_HIEU_NANG.md).
+
 ## Trạng thái hiện tại
 
 **Đã xong:** đọc config YAML (có kiểm tra lỗi), nguồn RTSP tự kết nối lại,
@@ -158,6 +160,7 @@ cam-manager/
 ├── CMakeLists.txt              # thư viện camera, decode, image, display, encode, detect, pipeline + cam_manager
 ├── setup.sh                    # cài đủ từ máy mới: apt, MPP, RGA, RKNN, mediamtx, model mẫu, build
 ├── start.sh                    # chạy mediamtx + cam_manager
+├── README_HIEU_NANG.md         # hiệu năng: Debug / Release, các luồng, tối ưu, số đo
 ├── setup_npu_freq.sh           # (tuỳ chọn) cho đổi xung nhịp NPU trên web
 ├── config/
 │   ├── cameras.example.yaml    # file mẫu (mật khẩu giả), setup.sh chép thành cameras.yaml
@@ -186,7 +189,7 @@ cam-manager/
 │   ├── bounded_queue.hpp       # BoundedQueue<T>: hàng đợi giới hạn, tryPush không chặn
 │   ├── decode_worker.hpp       # class DecodeWorker: hàng đợi + luồng giải mã MPP
 │   ├── detect_worker.hpp       # class DetectWorker: luồng NPU, 3 buffer, lấy ảnh mới nhất
-│   └── stream_output.hpp       # class StreamOutput: RGA → vẽ → mã hóa → phát
+│   └── stream_output.hpp       # class StreamOutput: RGA → (luồng mã hóa riêng) vẽ → mã hóa → phát
 ├── src/
 │   ├── main.cpp                # đọc config → nạp model → mỗi camera 3 luồng → in thống kê
 │   ├── camera/
