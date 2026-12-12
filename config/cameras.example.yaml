@@ -1,0 +1,29 @@
+# =============================================================================
+# cameras.example.yaml - File mẫu. setup.sh chép thành cameras.yaml nếu chưa có.
+#
+# Sửa url / username / password cho đúng camera của bạn (hoặc sửa trên web:
+# thẻ Cài đặt → Camera). cameras.yaml có mật khẩu thật: KHÔNG commit (đã có
+# trong .gitignore). Giải thích đầy đủ từng trường: README, mục
+# "File cấu hình config/cameras.yaml".
+# =============================================================================
+
+stream_server: rtsp://127.0.0.1:8554   # mediamtx nhận luồng phát lại
+# npu_mhz: 900                         # xung nhịp NPU cố định; bỏ dòng = tự động
+events:                                # lưu sự kiện
+  keep_days: 30
+  max_mb: 2048
+
+cameras:
+  - name: cam_1                        # chữ không dấu, số, _ hoặc -
+    url: rtsp://192.168.1.100:554/stream1
+    username: admin
+    password: "doi_mat_khau"
+    codec: h265                        # h264 | h265 (xem trong cài đặt của camera)
+    latency_ms: 200
+    model: coco                        # tên model trong models/models.yaml, bỏ dòng = không nhận diện
+    stream:                            # phát lại có vẽ khung lên web; bỏ mục này = không phát
+      width: 1280
+      height: 720
+      fps: 15
+      bitrate_kbps: 2000
+    enabled: true

@@ -156,8 +156,11 @@ Lưu ý: RK3566 chỉ có **1 nhân NPU**. Nhiều camera dùng chung 1 model th
 ```
 cam-manager/
 ├── CMakeLists.txt              # thư viện camera, decode, image, display, encode, detect, pipeline + cam_manager
-├── setup.sh                    # cài gói cần thiết (apt)
+├── setup.sh                    # cài đủ từ máy mới: apt, MPP, RGA, RKNN, mediamtx, model mẫu, build
+├── start.sh                    # chạy mediamtx + cam_manager
+├── setup_npu_freq.sh           # (tuỳ chọn) cho đổi xung nhịp NPU trên web
 ├── config/
+│   ├── cameras.example.yaml    # file mẫu (mật khẩu giả), setup.sh chép thành cameras.yaml
 │   └── cameras.yaml            # danh sách camera (CHỨA MẬT KHẨU, đã .gitignore)
 ├── include/camera/
 │   ├── camera_config.hpp       # CameraConfig, ModelConfig, AppConfig, loadAppConfig()
@@ -217,19 +220,37 @@ cam-manager/
 
 ## Cài đặt và build
 
-### 1. Cài gói (một lần)
+### 1. Cài đủ từ máy mới (một lần)
+
+Trên Orange Pi 3B (RK3566, Debian 12), clone về thư mục nào cũng được:
 
 ```bash
-bash setup.sh
+git clone https://github.com/Aimonda12331/camera_manager_RK3566.git && cd camera_manager_RK3566 && ./setup.sh
 ```
 
-Các gói chính: `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev`, `gstreamer1.0-plugins-{good,bad,ugly}`,
-`gstreamer1.0-rtsp`, `libyaml-cpp-dev`, `cmake`, `ninja-build`, `pkg-config`.
+`setup.sh` chạy bằng user thường (tự hỏi mật khẩu sudo khi cần). Bước nào đã xong thì bỏ qua, chạy lại không sao:
 
-### 2. Build
+| Bước | Việc | Ở đâu |
+|---|---|---|
+| 1 | Gói apt: build-essential, cmake, ninja, git, curl, yaml-cpp, libdrm, GStreamer (base, good, bad, rtsp, x) | hệ thống (sudo) |
+| 2 | Thêm user vào nhóm `video`, `render` (RGA, dma-buf, NPU) - **đăng nhập lại** sau bước này | hệ thống (sudo) |
+| 3 | MPP: build từ mã nguồn `rockchip-linux/mpp`, ghim commit `9b56348` | `~/rockchip/prefix` |
+| 4 | librga 1.10.6: thư viện dựng sẵn `airockchip/librga`, ghim commit `2b32edc`, kiểm tra sha256 | `~/rockchip/prefix` |
+| 5 | librknnrt 2.5.0 + `rknn_api.h` từ `airockchip/rknn-toolkit2`, kiểm tra sha256 | `~/rockchip/prefix` |
+| 6 | mediamtx 1.22.1, kiểm tra sha256; tắt RTMP / HLS / SRT / MoQ (`mediamtx.yml` đã có thì giữ nguyên) | `~/rockchip/mediamtx` |
+| 7 | Model mẫu YOLOv5s COCO: chép từ bản demo có sẵn trong ảnh hệ điều hành (`/opt/rknn_yolov5_demo`), không có thì bỏ qua | `models/` |
+| 8 | `config/cameras.yaml` từ `cameras.example.yaml` (đã có thì không ghi đè), `chmod 600` | `config/` |
+| 9 | Build `cam_manager` (Release; thư mục `build/` đã có thì giữ cấu hình cũ) | `build/` |
+
+Sau đó sửa `url` / `username` / `password` trong `config/cameras.yaml` (hoặc trên web), rồi `./start.sh`.
+Muốn đổi xung nhịp NPU trên web: chạy thêm `./setup_npu_freq.sh` một lần.
+
+Nâng cấp một thành phần: đổi phiên bản + sha256 ở đầu `setup.sh`, xoá bản cũ trong `~/rockchip/prefix`, chạy lại.
+
+### 2. Build lại sau khi sửa code
 
 ```bash
-cd ~/cam-manager && cmake -S . -B build && cmake --build build
+cmake --build build
 ```
 
 Mặc định build ở chế độ `Release`, có bật `-Wall -Wextra`.
