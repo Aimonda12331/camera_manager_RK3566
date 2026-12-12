@@ -1,7 +1,7 @@
 #pragma once
 
 // =============================================================================
-// nv12_painter.hpp - Vẽ khung chữ nhật và chữ thẳng lên ảnh NV12 bằng CPU
+// nv12_painter.hpp - Vẽ khung chữ nhật, đoạn thẳng và chữ lên ảnh NV12 bằng CPU
 //
 // Dùng để vẽ kết quả nhận diện lên video trước khi mã hóa. Chỉ vẽ viền + nhãn
 // nên chỉ chạm vài nghìn điểm ảnh / khung → rẻ, không cần đổi sang RGB.
@@ -27,6 +27,9 @@ public:
 
     // Viền chữ nhật (x1,y1)-(x2,y2), dày thick điểm ảnh, màu 0xRRGGBB
     void rect(int x1, int y1, int x2, int y2, uint32_t rgb, int thick);
+
+    // Đoạn thẳng (x1,y1)-(x2,y2) bất kỳ hướng, dày thick điểm ảnh (viền vùng cảnh báo)
+    void line(int x1, int y1, int x2, int y2, uint32_t rgb, int thick);
 
     // Chữ nhật đặc
     void fill(int x1, int y1, int x2, int y2, uint32_t rgb);

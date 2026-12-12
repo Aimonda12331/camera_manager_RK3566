@@ -185,6 +185,19 @@ void WebServer::routes() {
         reply(res, mgr_.saveCamera(original, c, !original.empty() && c.password.empty()));
     });
 
+    // Vùng cảnh báo: thân yêu cầu là JSON
+    //   {"zones_only": bool, "zones": [{name, enabled, rule, classes, points:[[x,y]...]}, ...]}
+    s.Post("/api/cameras/:name/zones", [this](const httplib::Request& req, httplib::Response& res) {
+        std::vector<camera::ZoneConfig> zones;
+        bool only = false;
+        try {
+            zones = camera::parseZones(req.body, &only);
+        } catch (const std::exception& e) {
+            return reply(res, e.what());
+        }
+        reply(res, mgr_.setZones(req.path_params.at("name"), std::move(zones), only));
+    });
+
     s.Post("/api/cameras/:name/enable", [this](const httplib::Request& req, httplib::Response& res) {
         reply(res, mgr_.setEnabled(req.path_params.at("name"), true));
     });

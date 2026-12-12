@@ -27,14 +27,21 @@ namespace pipeline {
 
 class StreamOutput {
 public:
+    // Vùng cảnh báo cần vẽ: tọa độ 0..1 theo ảnh camera; alert = đang có vật thể (vẽ đỏ)
+    struct Zone {
+        std::string name;
+        std::vector<std::pair<float, float>> points;
+        bool alert = false;
+    };
+
     // url: địa chỉ đầy đủ, vd rtsp://127.0.0.1:8554/tapo_c222. Ném lỗi nếu RGA / MPP khởi tạo lỗi.
     StreamOutput(const std::string& name, const camera::StreamConfig& cfg, const std::string& url);
 
     // Gọi trên luồng giải mã cho mỗi khung. dets: kết quả nhận diện gần nhất
-    // (tọa độ theo ảnh nv12). info: chữ vẽ ở góc trên phải (rỗng = không vẽ).
+    // (tọa độ theo ảnh nv12). zones: vùng cảnh báo. info: chữ vẽ ở góc trên phải (rỗng = không vẽ).
     // false nếu RGA / mã hóa lỗi.
     bool push(const image::ImageView& nv12, int64_t ptsNs, const std::vector<detect::Detection>& dets,
-              const std::string& info);
+              const std::vector<Zone>& zones, const std::string& info);
 
     // Thống kê, gọi từ luồng nào cũng được
     uint64_t takeFrames() { return frames_.exchange(0); }
@@ -44,7 +51,7 @@ public:
     const std::string& url() const { return url_; }
 
 private:
-    void draw(const std::vector<detect::Detection>& dets, const std::string& info);
+    void draw(const std::vector<detect::Detection>& dets, const std::vector<Zone>& zones, const std::string& info);
 
     std::string name_, url_;
     image::RgaResizer rga_;

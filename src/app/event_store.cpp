@@ -152,6 +152,16 @@ void EventStore::detection(const std::string& cam, const std::string& label, flo
     push(std::move(it));
 }
 
+void EventStore::zone(const std::string& cam, const std::string& zone, const std::string& label, float score) {
+    Item it;
+    std::string time;
+    stamp(&it.date, &time);
+    it.line = "{\"t\":" + jsonStr(time) + ",\"cam\":" + jsonStr(cam) + ",\"type\":\"zone\",\"zone\":" +
+              jsonStr(zone) + ",\"label\":" + jsonStr(label) +
+              ",\"score\":" + std::to_string(static_cast<int>(std::lround(score * 100))) + "}";
+    push(std::move(it));
+}
+
 void EventStore::error(const std::string& msg) {
     std::string cam, text = msg;   // "[cam_1] mất kết nối" → cam_1 / mất kết nối
     const size_t e = msg.find(']');

@@ -47,6 +47,7 @@ public:
 
     void configure(const camera::EventsConfig& c);   // đổi thư mục / giới hạn (dọn lại ngay)
     void detection(const std::string& cam, const std::string& label, float score);
+    void zone(const std::string& cam, const std::string& zone, const std::string& label, float score);
     void error(const std::string& msg);              // dòng log lỗi, dạng "[cam] ..."
 
     const std::string& defaultDir() const { return defaultDir_; }

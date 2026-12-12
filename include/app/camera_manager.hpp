@@ -59,6 +59,8 @@ public:
     // Nơi lưu sự kiện + giới hạn. e.dir phải là thư mục của một ổ trong storageMounts()
     // (web không được chọn đường dẫn tuỳ ý); thư mục mặc định ghi vào cấu hình là "".
     std::string setEvents(camera::EventsConfig e);
+    // Thay toàn bộ vùng cảnh báo của một camera; camera đang chạy áp dụng ngay, không khởi động lại
+    std::string setZones(const std::string& name, std::vector<camera::ZoneConfig> zones, bool zonesOnly);
 
 private:
     std::string commitLocked(const camera::AppConfig& next, bool modelsChanged);

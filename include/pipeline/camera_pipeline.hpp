@@ -42,6 +42,9 @@ public:
         std::string snapshotDir;        // rỗng = không lưu khung đầu tiên
         // Gọi trên luồng NPU khi một lớp vừa xuất hiện (cùng lúc với dòng "phát hiện" trong log)
         std::function<void(const std::string& cam, const std::string& label, float score)> onDetect;
+        // Gọi trên luồng NPU khi vật thể vừa vào một vùng cảnh báo đang trống
+        std::function<void(const std::string& cam, const std::string& zone, const std::string& label, float score)>
+            onZone;
     };
 
     // Số đo trong 1 giây gần nhất (cập nhật bởi tick())
@@ -59,6 +62,8 @@ public:
         uint64_t outFps = 0, outKbit = 0;
         double outMs = 0;
         bool streaming = false;
+        int srcW = 0, srcH = 0;         // kích thước ảnh camera (0 = chưa có khung nào)
+        std::vector<std::string> alerts;   // tên các vùng đang có vật thể
     };
 
     // detector: bản riêng cho camera này (clone()), nullptr = không nhận diện.
@@ -75,10 +80,15 @@ public:
 
     const camera::CameraConfig& config() const { return cfg_; }
 
+    // Thay danh sách vùng cảnh báo lúc đang chạy (không khởi động lại camera).
+    // zonesOnly: chỉ giữ vật thể trong vùng (ngoài vùng không vẽ, không ghi "phát hiện")
+    void setZones(std::vector<camera::ZoneConfig> zones, bool zonesOnly);
+
 private:
     void onDecoded(const decode::DecodedFrame& d);
     void onResult(const DetectWorker::Result& res);
     void saveSnapshot(const decode::DecodedFrame& d);
+    bool checkZones(const DetectWorker::Result& res, std::vector<detect::Detection>* inZones);
 
     const camera::CameraConfig cfg_;
     const Options opt_;
@@ -96,6 +106,17 @@ private:
     // Lần cuối thấy mỗi lớp (chỉ luồng NPU dùng), để ghi "phát hiện ..." khi lớp mới xuất hiện
     static constexpr std::chrono::seconds kEventGap{3};
     std::map<std::string, std::chrono::steady_clock::time_point> lastSeen_;
+
+    // Vùng cảnh báo: web thay (setZones), luồng NPU kiểm tra, luồng giải mã vẽ → một mutex
+    struct ZoneState {
+        camera::ZoneConfig cfg;
+        bool alert = false;                                  // đang có vật thể trong vùng
+        std::chrono::steady_clock::time_point lastIn{};      // lần cuối thấy vật thể trong vùng
+    };
+    mutable std::mutex zoneMu_;
+    std::vector<ZoneState> zones_;      // chỉ vùng đang bật
+    bool zonesOnly_ = false;
+    std::atomic<int> srcW_{0}, srcH_{0};
 
     mutable std::mutex statsMu_;                                  // bảo vệ stats_
     Stats stats_;

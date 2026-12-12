@@ -42,7 +42,8 @@ StreamOutput::StreamOutput(const std::string& name, const camera::StreamConfig& 
                     std::to_string(cfg.height) + " → " + url_);
 }
 
-void StreamOutput::draw(const std::vector<detect::Detection>& dets, const std::string& info) {
+void StreamOutput::draw(const std::vector<detect::Detection>& dets, const std::vector<Zone>& zones,
+                        const std::string& info) {
     const image::ImageView o = rga_.output();
     const image::DmaBuffer& b = rga_.buffer();
     image::Nv12Painter painter(b.data(), o.width, o.height, o.wstride, o.hstride);
@@ -52,6 +53,24 @@ void StreamOutput::draw(const std::vector<detect::Detection>& dets, const std::s
     const float sy = static_cast<float>(rga_.rectH()) / rga_.srcHeight();
     const int ox = rga_.rectX(), oy = rga_.rectY();
     const int th = image::Nv12Painter::labelHeight(textScale_);
+
+    // Vùng cảnh báo vẽ trước (nằm dưới khung vật thể): vàng = trống, đỏ = có vật thể
+    for (const auto& z : zones) {
+        const uint32_t color = z.alert ? 0xE01B24 : 0xF5C211;
+        auto px = [&](const std::pair<float, float>& p) {
+            return std::pair<int, int>{ox + static_cast<int>(p.first * rga_.rectW()),
+                                       oy + static_cast<int>(p.second * rga_.rectH())};
+        };
+        for (size_t i = 0; i < z.points.size(); ++i) {
+            const auto [x1, y1] = px(z.points[i]);
+            const auto [x2, y2] = px(z.points[(i + 1) % z.points.size()]);
+            painter.line(x1, y1, x2, y2, color, thick_);
+        }
+        if (!z.points.empty()) {
+            const auto [lx, ly] = px(z.points[0]);
+            painter.label(lx, ly, z.name, textScale_, z.alert ? 0xFFFFFF : 0x000000, color);
+        }
+    }
 
     for (const auto& d : dets) {
         const int x1 = ox + static_cast<int>(d.x1 * sx), y1 = oy + static_cast<int>(d.y1 * sy);
@@ -73,14 +92,15 @@ void StreamOutput::draw(const std::vector<detect::Detection>& dets, const std::s
 }
 
 bool StreamOutput::push(const image::ImageView& nv12, int64_t ptsNs,
-                        const std::vector<detect::Detection>& dets, const std::string& info) {
+                        const std::vector<detect::Detection>& dets, const std::vector<Zone>& zones,
+                        const std::string& info) {
     const auto t0 = std::chrono::steady_clock::now();
     if (!rga_.process(nv12)) return false;
 
     // CPU vẽ lên dma-buf RGA vừa ghi: đồng bộ cache trước và sau
-    if (!dets.empty() || !info.empty()) {
+    if (!dets.empty() || !zones.empty() || !info.empty()) {
         rga_.buffer().beginCpuAccess(true);
-        draw(dets, info);
+        draw(dets, zones, info);
         rga_.buffer().endCpuAccess(true);
     }
 

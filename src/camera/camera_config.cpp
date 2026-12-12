@@ -89,6 +89,41 @@ std::string withCredentials(const std::string& url, const std::string& user,
     return url.substr(0, pos) + user + ":" + pass + "@" + url.substr(pos);
 }
 
+// ---------- Đọc danh sách vùng cảnh báo ----------
+std::vector<ZoneConfig> parseZoneList(const YAML::Node& list) {
+    if (!list.IsSequence()) fail(list, "'zones' phải là danh sách (mỗi vùng bắt đầu bằng -)");
+    if (list.size() > 16) fail(list, "tối đa 16 vùng mỗi camera");
+    std::vector<ZoneConfig> zones;
+    std::set<std::string> names;
+    for (const YAML::Node& n : list) {
+        if (!n.IsMap()) fail(n, "mỗi vùng phải là một khối key: value");
+        ZoneConfig z;
+        z.name = need<std::string>(n, "name");
+        if (z.name.empty() || z.name.size() > 32) fail(n["name"], "tên vùng phải có 1..32 ký tự");
+        if (!names.insert(z.name).second) fail(n["name"], "trùng tên vùng '" + z.name + "'");
+        z.enabled = opt<bool>(n, "enabled", true);
+        z.rule = oneOf(n, "rule", "foot", {"foot", "center", "touch"});
+        z.classes = opt<std::vector<std::string>>(n, "classes", {});
+        const YAML::Node pts = n["points"];
+        if (!pts || !pts.IsSequence()) fail(n, "vùng '" + z.name + "': thiếu 'points' (danh sách [x, y])");
+        if (pts.size() < 3 || pts.size() > 32) fail(pts, "vùng '" + z.name + "': cần 3..32 điểm");
+        for (const YAML::Node& p : pts) {
+            float x = 0, y = 0;
+            try {
+                if (!p.IsSequence() || p.size() != 2) throw YAML::BadConversion(p.Mark());
+                x = p[0].as<float>();
+                y = p[1].as<float>();
+            } catch (const YAML::BadConversion&) {
+                fail(p, "vùng '" + z.name + "': mỗi điểm là [x, y]");
+            }
+            if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) fail(p, "vùng '" + z.name + "': tọa độ phải trong 0..1");
+            z.points.emplace_back(x, y);
+        }
+        zones.push_back(std::move(z));
+    }
+    return zones;
+}
+
 // ---------- Đọc một camera ----------
 CameraConfig parseCamera(const YAML::Node& n) {
     if (!n.IsMap()) fail(n, "mỗi camera phải là một khối key: value");
@@ -144,6 +179,8 @@ CameraConfig parseCamera(const YAML::Node& n) {
         st.bitrateKbps = optRange(s, "bitrate_kbps", 2000, 100, 20000);
         if (st.width % 2 || st.height % 2) fail(s, "'stream' width/height phải là số chẵn");
     }
+    if (const YAML::Node z = n["zones"]) c.zones = parseZoneList(z);
+    c.zonesOnly = opt<bool>(n, "zones_only", false);
     return c;
 }
 
@@ -341,6 +378,23 @@ void saveAppConfig(const std::string& path, const AppConfig& app) {
             out << YAML::Key << "bitrate_kbps" << YAML::Value << c.stream.bitrateKbps;
             out << YAML::EndMap;
         }
+        if (!c.zones.empty()) {
+            out << YAML::Key << "zones" << YAML::Value << YAML::BeginSeq;
+            for (const auto& z : c.zones) {
+                out << YAML::BeginMap;
+                out << YAML::Key << "name" << YAML::Value << z.name;
+                if (!z.enabled) out << YAML::Key << "enabled" << YAML::Value << false;
+                if (z.rule != "foot") out << YAML::Key << "rule" << YAML::Value << z.rule;
+                if (!z.classes.empty()) out << YAML::Key << "classes" << YAML::Value << YAML::Flow << z.classes;
+                out << YAML::Key << "points" << YAML::Value << YAML::Flow << YAML::BeginSeq;
+                for (const auto& p : z.points)
+                    out << YAML::Flow << YAML::BeginSeq << p.first << p.second << YAML::EndSeq;
+                out << YAML::EndSeq;
+                out << YAML::EndMap;
+            }
+            out << YAML::EndSeq;
+        }
+        if (c.zonesOnly) out << YAML::Key << "zones_only" << YAML::Value << true;
         out << YAML::Key << "enabled" << YAML::Value << c.enabled;
         out << YAML::EndMap;
     }
@@ -371,6 +425,21 @@ void saveModels(const std::string& modelsPath, const std::vector<ModelConfig>& m
     }
     out << YAML::EndSeq << YAML::EndMap;
     writeText(modelsPath, out.c_str());
+}
+
+std::vector<ZoneConfig> parseZones(const std::string& text, bool* zonesOnly) {
+    YAML::Node root;
+    try {
+        root = YAML::Load(text);
+    } catch (const YAML::ParserException& e) {
+        throw std::runtime_error("dữ liệu vùng sai cú pháp: " + e.msg);
+    }
+    *zonesOnly = false;
+    if (!root || root.IsNull()) return {};
+    if (!root.IsMap()) fail(root, "dữ liệu vùng phải là {\"zones_only\": ..., \"zones\": [...]}");
+    *zonesOnly = opt<bool>(root, "zones_only", false);
+    const YAML::Node list = root["zones"];
+    return list && !list.IsNull() ? parseZoneList(list) : std::vector<ZoneConfig>{};
 }
 
 }  // namespace camera

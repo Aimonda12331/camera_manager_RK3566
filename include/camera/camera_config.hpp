@@ -17,6 +17,19 @@ namespace camera {
         int bitrateKbps = 2000;
     };
 
+    // Vùng cảnh báo: đa giác trên ảnh camera. Tọa độ 0..1 theo ảnh gốc (không phụ thuộc độ phân giải).
+    // Vật thể "vào vùng" theo rule:
+    //   foot   : điểm giữa cạnh dưới khung (chỗ chân chạm đất) nằm trong vùng - camera nhìn xuống sân, cổng
+    //   center : tâm khung nằm trong vùng
+    //   touch  : khung chạm vùng (một phần vật thể lọt vào là đủ) - camera đặt gần, người bị cắt ở mép hình
+    struct ZoneConfig {
+        std::string name;
+        bool enabled = true;
+        std::string rule = "foot";
+        std::vector<std::string> classes;               // chỉ báo các lớp này, rỗng = mọi lớp model trả về
+        std::vector<std::pair<float, float>> points;    // 3..32 đỉnh (x, y)
+    };
+
     struct CameraConfig {
         std::string name;
         SourceType type = SourceType::Rtsp;
@@ -38,6 +51,10 @@ namespace camera {
 
         // --- phát lại ---
         StreamConfig stream;
+
+        // --- vùng cảnh báo ---
+        std::vector<ZoneConfig> zones;
+        bool zonesOnly = false;         // chỉ giữ vật thể trong vùng: ngoài vùng không vẽ, không ghi "phát hiện"
 
         std::string fullUrl() const;
         std::string maskedUrl() const;
@@ -79,5 +96,9 @@ namespace camera {
     void saveAppConfig(const std::string& path, const AppConfig& app);   // chỉ ghi camera
     // File nằm trong thư mục của modelsPath thì ghi tên file (tương đối), chép cả thư mục đi vẫn chạy
     void saveModels(const std::string& modelsPath, const std::vector<ModelConfig>& models);
+
+    // Đọc vùng từ chuỗi YAML / JSON (web gửi JSON {"zones_only": bool, "zones": [...]}),
+    // kiểm tra như khi đọc file. Ném std::runtime_error kèm lý do nếu sai.
+    std::vector<ZoneConfig> parseZones(const std::string& text, bool* zonesOnly);
 
 }   // namespace camera 

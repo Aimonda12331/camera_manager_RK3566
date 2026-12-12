@@ -20,6 +20,7 @@
   <nav id="tabs">
     <a href="#live">Trực tiếp</a>
     <a href="#settings">Cài đặt</a>
+    <a href="#zones">Vùng</a>
     <a href="#events">Sự kiện</a>
     <a href="#system">Hệ thống</a>
     <a href="#test">Thử nghiệm</a>
@@ -78,8 +79,8 @@
         <label><span id="labelsLabel">File nhãn (.txt)</span> <input name="labels" type="file" accept=".txt"></label>
       </div>
       <div class="row">
-        <label>conf <input name="conf" type="number" step="0.05" min="0" max="1" value="0.25"></label>
-        <label>nms <input name="nms" type="number" step="0.05" min="0" max="1" value="0.45"></label>
+        <label title="Chỉ giữ vật thể có điểm tin cậy từ mức này trở lên. Thấp: bắt được nhiều hơn nhưng dễ báo nhầm; cao: chắc chắn hơn nhưng dễ bỏ sót.">Ngưỡng tin cậy (conf) <input name="conf" type="number" step="0.05" min="0" max="1" value="0.25"></label>
+        <label title="Hai khung trùng nhau quá mức này thì coi là một vật thể, chỉ giữ khung điểm cao hơn. Thấp: gộp mạnh (người đứng sát nhau có thể bị gộp); cao: dễ ra 2 khung cho 1 vật.">Ngưỡng trùng khung (nms) <input name="nms" type="number" step="0.05" min="0" max="1" value="0.45"></label>
         <label>Chỉ giữ lớp <input name="classes" placeholder="person, car (trống = tất cả)"></label>
       </div>
       <p id="modelError" class="error"></p>
@@ -122,6 +123,54 @@
   </div>
 </section>
 
+<!-- ===== Thẻ Vùng: vẽ vùng cảnh báo đè lên video ===== -->
+<section id="tab-zones" class="tab page" hidden>
+  <div class="card">
+    <div class="card-head">
+      <h3>Vùng cảnh báo</h3>
+      <select id="zCam"></select>
+      <span class="grow"></span>
+      <button id="zNew" class="primary">+ Vẽ vùng mới</button>
+    </div>
+    <div id="zStage" class="zone-stage">
+      <iframe id="zVideo" allow="autoplay" hidden></iframe>
+      <div id="zNoVideo" class="zone-novideo" hidden></div>
+      <canvas id="zCanvas"></canvas>
+    </div>
+    <div id="zDraw" hidden>
+      <p class="muted">Bấm lên hình để thêm điểm (ít nhất 3), kéo điểm để chỉnh. Vùng tự khép từ điểm cuối về điểm đầu.</p>
+      <div class="row">
+        <label>Tên vùng <input id="zName" maxlength="32" placeholder="cong_truoc"></label>
+        <label>Lớp cần báo <input id="zClasses" placeholder="person, car (trống = mọi lớp)"></label>
+        <label>Tính là vào vùng khi
+          <select id="zRule">
+            <option value="touch">Khung chạm vùng</option>
+            <option value="foot">Chân trong vùng</option>
+            <option value="center">Tâm khung trong vùng</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="zUndo">Bỏ điểm cuối</button>
+        <button id="zCancel">Huỷ</button>
+        <span class="grow"></span>
+        <button id="zSave" class="primary">Lưu vùng</button>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="zOnly"> Chỉ nhận diện trong vùng: vật thể ngoài vùng không vẽ khung, không ghi "phát hiện"</label>
+    <p id="zError" class="error"></p>
+    <table>
+      <thead><tr><th>Tên</th><th>Lớp</th><th>Kiểu</th><th>Số điểm</th><th>Trạng thái</th><th></th></tr></thead>
+      <tbody id="zRows"></tbody>
+    </table>
+    <p class="muted">Kiểu tính: <b>Khung chạm vùng</b> - một phần vật thể lọt vào là đủ (camera trong nhà, đặt gần);
+      <b>Chân trong vùng</b> - điểm giữa cạnh dưới khung, chỗ chân chạm đất (camera nhìn xuống sân, cổng: người đứng trước vùng không bị báo nhầm);
+      <b>Tâm khung</b> - điểm giữa khung.
+      Mỗi lần vùng đang trống có vật thể vào: ghi 1 sự kiện, viền vùng trên video chuyển đỏ.
+      Vùng hết vật thể 3 giây mới coi là trống lại. Lưu là áp dụng ngay, camera không khởi động lại.</p>
+  </div>
+</section>
+
 <!-- ===== Các thẻ chờ làm ===== -->
 <section id="tab-events" class="tab page" hidden>
   <div class="card">
@@ -133,7 +182,7 @@
     <div class="row">
       <label>Ngày <select id="evDay"></select></label>
       <label>Camera <select id="evCam"><option value="">Tất cả</option></select></label>
-      <label>Loại <select id="evType"><option value="">Tất cả</option><option value="hit">Phát hiện</option><option value="error">Lỗi</option></select></label>
+      <label>Loại <select id="evType"><option value="">Tất cả</option><option value="hit">Phát hiện</option><option value="zone">Vào vùng</option><option value="error">Lỗi</option></select></label>
       <label>Lớp <select id="evLabel"><option value="">Tất cả</option></select></label>
     </div>
     <p id="evError" class="error"></p>
@@ -157,7 +206,7 @@
 <section id="tab-test" class="tab page" hidden>
   <div class="card">
     <h3>Thử nghiệm</h3>
-    <p class="muted">Chưa có. Nơi thử chức năng mới (thử model bằng ảnh, vẽ vùng cảnh báo...) trước khi đưa sang thẻ chính.</p>
+    <p class="muted">Chưa có. Nơi thử chức năng mới (thử model bằng ảnh...) trước khi đưa sang thẻ chính.</p>
   </div>
 </section>
 
@@ -202,5 +251,6 @@
 <script src="settings.js"></script>
 <script src="system.js"></script>
 <script src="events.js"></script>
+<script src="zones.js"></script>
 </body>
 </html>

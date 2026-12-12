@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 
 namespace image {
@@ -84,6 +85,25 @@ void Nv12Painter::fillYuv(int x1, int y1, int x2, int y2, Yuv c) {
 }
 
 void Nv12Painter::fill(int x1, int y1, int x2, int y2, uint32_t rgb) { fillYuv(x1, y1, x2, y2, toYuv(rgb)); }
+
+// Bresenham: đi theo trục dài, mỗi bước tô một đoạn ngắn 'thick' điểm theo trục kia
+void Nv12Painter::line(int x1, int y1, int x2, int y2, uint32_t rgb, int thick) {
+    const Yuv c = toYuv(rgb);
+    thick = std::max(thick, 1);
+    const int lo = thick / 2, hi = thick - 1 - lo;
+    const int dx = std::abs(x2 - x1), dy = -std::abs(y2 - y1);
+    const int sx = x1 < x2 ? 1 : -1, sy = y1 < y2 ? 1 : -1;
+    const bool flat = dx >= -dy;
+    int err = dx + dy;
+    for (;;) {
+        if (flat) fillYuv(x1, y1 - lo, x1, y1 + hi, c);
+        else fillYuv(x1 - lo, y1, x1 + hi, y1, c);
+        if (x1 == x2 && y1 == y2) break;
+        const int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x1 += sx; }
+        if (e2 <= dx) { err += dx; y1 += sy; }
+    }
+}
 
 void Nv12Painter::rect(int x1, int y1, int x2, int y2, uint32_t rgb, int thick) {
     const Yuv c = toYuv(rgb);

@@ -85,6 +85,9 @@ int main(int argc, char* argv[]) {
     opt.onDetect = [&store](const std::string& cam, const std::string& label, float score) {
         store.detection(cam, label, score);
     };
+    opt.onZone = [&store](const std::string& cam, const std::string& zone, const std::string& label, float score) {
+        store.zone(cam, zone, label, score);
+    };
     app::EventLog events;
     camera::logSink() = [&events, &store](const std::string& msg, bool error) {
         events.push(msg, error);

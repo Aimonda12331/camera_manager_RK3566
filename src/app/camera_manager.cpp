@@ -174,6 +174,10 @@ std::string CameraManager::saveCamera(const std::string& original, camera::Camer
     }
     if (c.name != original && findLocked(c.name)) return "đã có camera tên '" + c.name + "'";
 
+    if (pos != cams.end()) {   // form camera không gửi vùng → giữ vùng cũ
+        c.zones = pos->zones;
+        c.zonesOnly = pos->zonesOnly;
+    }
     if (pos != cams.end() && keepPassword) {
         c.password = pos->password;
         c.passwordEnv = pos->passwordEnv;
@@ -338,6 +342,21 @@ std::string CameraManager::setEvents(camera::EventsConfig e) {
     return "";
 }
 
+std::string CameraManager::setZones(const std::string& name, std::vector<camera::ZoneConfig> zones, bool zonesOnly) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!findLocked(name)) return "không có camera '" + name + "'";
+    camera::AppConfig next = cfg_;
+    for (auto& c : next.cameras)
+        if (c.name == name) {
+            c.zones = zones;
+            c.zonesOnly = zonesOnly;
+        }
+    if (std::string err = commitLocked(next, false); !err.empty()) return err;
+    if (auto r = running_.find(name); r != running_.end()) r->second->setZones(std::move(zones), zonesOnly);
+    camera::logLine("[" + name + "] đã lưu vùng cảnh báo");
+    return "";
+}
+
 std::string CameraManager::stateJson() const {
     std::lock_guard<std::mutex> lk(mu_);
     const std::string dir = std::filesystem::path(modelsPath_).parent_path().string() + "/";
@@ -389,6 +408,21 @@ std::string CameraManager::stateJson() const {
              ",\"width\":" + std::to_string(c.stream.width) + ",\"height\":" + std::to_string(c.stream.height) +
              ",\"fps\":" + std::to_string(c.stream.fps) +
              ",\"bitrateKbps\":" + std::to_string(c.stream.bitrateKbps) + "}";
+        j += ",\"zones\":[";
+        for (size_t zi = 0; zi < c.zones.size(); ++zi) {
+            const auto& z = c.zones[zi];
+            std::string cls, pts;
+            for (const auto& cl : z.classes) cls += (cls.empty() ? "" : ",") + jsonStr(cl);
+            for (const auto& p : z.points) {
+                char buf[48];
+                std::snprintf(buf, sizeof(buf), "[%.4f,%.4f]", p.first, p.second);
+                pts += (pts.empty() ? "" : ",") + std::string(buf);
+            }
+            j += std::string(zi ? "," : "") + "{\"name\":" + jsonStr(z.name) + ",\"enabled\":" + jsonBool(z.enabled) +
+                 ",\"rule\":" + jsonStr(z.rule) +
+                 ",\"classes\":[" + cls + "],\"points\":[" + pts + "]}";
+        }
+        j += "],\"zonesOnly\":" + std::string(jsonBool(c.zonesOnly));
         if (r != running_.end()) {
             const auto s = r->second->stats();
             j += ",\"stats\":{\"online\":" + std::string(jsonBool(s.online)) +
@@ -399,7 +433,10 @@ std::string CameraManager::stateJson() const {
                  ",\"npuMs\":" + jsonNum(s.npuMs) + ",\"seen\":" + jsonStr(s.seen) +
                  ",\"hasStream\":" + jsonBool(s.hasStream) + ",\"outFps\":" + std::to_string(s.outFps) +
                  ",\"outMs\":" + jsonNum(s.outMs) + ",\"outKbit\":" + std::to_string(s.outKbit) +
-                 ",\"streaming\":" + jsonBool(s.streaming) + "}";
+                 ",\"streaming\":" + jsonBool(s.streaming) +
+                 ",\"srcW\":" + std::to_string(s.srcW) + ",\"srcH\":" + std::to_string(s.srcH) + ",\"alerts\":[";
+            for (size_t ai = 0; ai < s.alerts.size(); ++ai) j += (ai ? "," : "") + jsonStr(s.alerts[ai]);
+            j += "]}";
         }
         j += "}";
         first = false;

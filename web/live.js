@@ -30,6 +30,9 @@ function makeTile(c) {
   dot.className = 'dot';
   const title = document.createElement('strong');
   title.textContent = c.name;
+  const alert = document.createElement('span');
+  alert.className = 'alert';
+  alert.hidden = true;
   const grow = document.createElement('span');
   grow.className = 'grow';
   const edit = document.createElement('button');
@@ -40,7 +43,7 @@ function makeTile(c) {
   off.className = 'small';
   off.textContent = 'Tắt';
   off.onclick = () => act('POST', `/api/cameras/${encodeURIComponent(c.name)}/disable`);
-  bar.append(dot, title, grow, edit, off);
+  bar.append(dot, title, alert, grow, edit, off);
   const stats = document.createElement('div');
   stats.className = 'stats';
   el.append(video, bar, stats);
@@ -87,6 +90,12 @@ function renderLive(tab) {
     const dot = el.querySelector('.dot');
     const line = el.querySelector('.stats');
     if (!s) { dot.className = 'dot'; line.textContent = 'đang khởi động...'; continue; }
+    // Cảnh báo vùng: nhãn đỏ cạnh tên camera, viền ô đỏ
+    const alert = el.querySelector('.alert');
+    const alerts = s.alerts || [];
+    alert.hidden = alerts.length === 0;
+    alert.textContent = 'CẢNH BÁO: ' + alerts.join(', ');
+    el.classList.toggle('alerting', alerts.length > 0);
     dot.className = 'dot ' + (s.online ? 'on' : 'off');
     // 3 cụm, mỗi cụm không bị ngắt giữa chừng: hẹp thì cả cụm xuống dòng
     const parts = [`${s.online ? 'online' : 'OFFLINE'} dec ${s.dec} fps drop ${s.drop} q ${s.q}`];

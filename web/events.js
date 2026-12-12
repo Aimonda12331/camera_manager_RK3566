@@ -34,15 +34,15 @@ async function loadEvents() {
 
 function showEvents() {
   setOptions($('evCam'), [...new Set(evData.map((e) => e.cam).filter(Boolean))].sort(), 'Tất cả');
-  setOptions($('evLabel'), [...new Set(evData.filter((e) => e.type === 'hit').map((e) => e.label))].sort(), 'Tất cả');
+  setOptions($('evLabel'), [...new Set(evData.filter((e) => e.label).map((e) => e.label))].sort(), 'Tất cả');
   const cam = $('evCam').value, type = $('evType').value, label = $('evLabel').value;
   const list = evData.filter((e) => (!cam || e.cam === cam) && (!type || e.type === type) &&
-                                    (!label || (e.type === 'hit' && e.label === label)));
+                                    (!label || e.label === label));
 
   // Tóm tắt: số lần theo lớp + số lỗi (theo bộ lọc camera)
   const count = {};
   for (const e of list) {
-    const k = e.type === 'hit' ? e.label : 'lỗi';
+    const k = e.type === 'hit' ? e.label : e.type === 'zone' ? `vùng ${e.zone}` : 'lỗi';
     count[k] = (count[k] || 0) + 1;
   }
   $('evSummary').textContent = list.length
@@ -55,12 +55,13 @@ function showEvents() {
   const heads = [...rows.closest('table').querySelectorAll('th')].map((th) => th.textContent);
   rows.replaceChildren(...list.slice(-kEvShow).reverse().map((e) => {
     const tr = document.createElement('tr');
-    const what = e.type === 'hit' ? `phát hiện ${e.label} ${e.score}%` : e.text;
+    const what = e.type === 'hit' ? `phát hiện ${e.label} ${e.score}%`
+      : e.type === 'zone' ? `vào vùng ${e.zone}: ${e.label} ${e.score}%` : e.text;
     [e.t, e.cam || '—', what].forEach((v, i) => {
       const td = document.createElement('td');
       td.textContent = v;
       td.dataset.label = heads[i];
-      if (i === 2) td.className = e.type === 'hit' ? 'hit' : 'err';
+      if (i === 2) td.className = e.type === 'hit' ? 'hit' : e.type === 'zone' ? 'zone' : 'err';
       tr.appendChild(td);
     });
     return tr;
