@@ -323,6 +323,13 @@ cameras:
       height: 720                 # 120..2160, số chẵn
       fps: 15                     # fps dự kiến, cho bộ điều khiển bitrate
       bitrate_kbps: 2000          # 100..20000
+    zones:                        # vùng cảnh báo (không bắt buộc, xem "Vùng cảnh báo"); vẽ trên web tiện hơn
+      - name: cong
+        rule: touch               # touch | foot | center (mặc định foot)
+        classes: [person]         # bỏ = mọi lớp
+        points: [[0.1, 0.5], [0.5, 0.5], [0.5, 1], [0.1, 1]]   # 3..32 điểm, tọa độ 0..1 theo ảnh camera
+        # enabled: false          # tắt vùng mà không xoá
+    # zones_only: true            # chỉ nhận diện trong vùng
     enabled: true
 
   - name: usb_c310
@@ -646,7 +653,8 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
   - **Hệ thống** `#system`: nhiệt độ chip (kèm ngưỡng hạ xung đọc từ hệ thống), CPU %, NPU (ước tính =
     lần nhận diện/giây × ms mỗi lần, vì tải NPU thật của driver cần root), RAM, thẻ nhớ, tần số NPU / bộ mã hoá /
     giải mã / GPU, thời gian máy chạy. Chỉ đọc `/api/system` khi thẻ đang mở.
-  - **Sự kiện** `#events`: sự kiện đã lưu theo ngày (phát hiện + lỗi), lọc camera / loại / lớp, đếm theo lớp.
+  - **Vùng** `#zones`: vẽ vùng cảnh báo đè lên video của camera, xem mục "Vùng cảnh báo".
+  - **Sự kiện** `#events`: sự kiện đã lưu theo ngày (phát hiện, vào vùng, lỗi), lọc camera / loại / lớp, đếm theo lớp.
   - **Thử nghiệm**: để trống, chờ làm. Chức năng mới thử ở thẻ Thử nghiệm trước.
 - **Góc phải**: nút ☾ Tối / ☀ Sáng (nhớ trong trình duyệt; lần đầu theo cài đặt của máy). Mất kết nối thì hiện chữ đỏ.
   Màn hình hẹp thì video xếp dọc, log xuống dưới.
@@ -666,7 +674,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | Lưu sự kiện ra file, dọn theo ngày / dung lượng, liệt kê ổ | `app/event_store.*` |
 | HTTP + API, cpp-httplib 0.18.3 (1 file header) | `app/web_server.*`, `third_party/httplib.h` |
 | Log cho web | `app/event_log.hpp`, `camera::logSink()` trong `log.hpp` |
-| Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js`, `system.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
+| Trang web | `web/index.html`, `web/style.css`; JS: `app.js` (chung: API, chuyển thẻ), `live.js`, `settings.js`, `zones.js`, `events.js`, `system.js` (mỗi thẻ một file, lỗi một file không làm hỏng thẻ khác) |
 
 | API | Việc |
 |---|---|
@@ -678,6 +686,7 @@ Quay về bản trước khi có web: `git switch master` (hoặc `git switch --
 | `GET /api/system` | nhiệt độ, CPU, RAM, thẻ nhớ, tần số (đọc `/proc`, `/sys`) |
 | `POST /api/cameras` | thêm / sửa (form-data; `original` = tên đang sửa; mật khẩu trống = giữ cũ) |
 | `POST /api/cameras/<tên>/enable`, `/disable` | bật / tắt |
+| `POST /api/cameras/<tên>/zones` | thay toàn bộ vùng cảnh báo (JSON `{"zones_only": bool, "zones": [...]}`), áp dụng ngay |
 | `DELETE /api/cameras/<tên>` | xoá khỏi cấu hình |
 | `POST /api/models` | thêm / sửa model (form-data; `original` = tên đang sửa; không gửi file = giữ file cũ) |
 | `DELETE /api/models/<tên>` | bỏ model |
@@ -751,6 +760,40 @@ Thử (chương trình thử riêng `EventStore` trên thư mục tạm + API tr
 | Hôm nay một mình vượt giới hạn | Ngừng ghi, báo "đã đầy giới hạn" |
 | `GET /api/history/../../etc/passwd` | Không đọc được gì |
 | `POST /api/storage` thư mục ngoài danh sách / `keep_days`=0 / `max_mb`=chữ | Từ chối |
+
+### Vùng cảnh báo
+
+Mỗi camera có tối đa 16 vùng, mỗi vùng là một đa giác 3..32 điểm. Tọa độ 0..1 theo ảnh camera
+(đổi độ phân giải phát lại không phải vẽ lại). Lưu trong mục `zones` của camera trong `cameras.yaml`.
+
+- **Vẽ** ở thẻ Vùng: chọn camera → "+ Vẽ vùng mới" → bấm lên hình để thêm điểm, kéo điểm để chỉnh
+  → đặt tên, lớp cần báo, kiểu tính → Lưu vùng. Lưu là áp dụng ngay, camera không khởi động lại.
+  Camera phải bật "Phát lại lên web" mới có hình để canh (không có vẫn vẽ được).
+- **Kiểu tính "vào vùng"** (`rule`):
+  - `touch` - khung vật thể chạm vùng. Hợp camera trong nhà, đặt gần (người bị cắt ở mép hình).
+  - `foot` - điểm giữa cạnh dưới khung (chỗ chân chạm đất) trong vùng. Hợp camera nhìn xuống sân, cổng:
+    người đứng trước vùng không bị báo nhầm.
+  - `center` - tâm khung trong vùng.
+- **Khi vùng đang trống có vật thể vào**: log `[cam_1] vào vùng cong: person 82%`, lưu sự kiện
+  `{"t":"..","cam":"cam_1","type":"zone","zone":"cong","label":"person","score":82}`,
+  viền vùng trên video đổi vàng → đỏ, thẻ Trực tiếp hiện nhãn đỏ "CẢNH BÁO: cong".
+  Hết vật thể **3 giây** mới coi là trống lại: một người đứng lâu chỉ tạo 1 sự kiện.
+- **Chỉ nhận diện trong vùng** (`zones_only`): vật thể ngoài mọi vùng không vẽ khung, không ghi "phát hiện".
+  AI vẫn chạy cả khung hình (chưa cắt vùng trước khi đưa vào model). Không có vùng nào đang bật thì không có tác dụng.
+- Lớp của vùng phải nằm trong các lớp model giữ lại (`classes` của model), không thì vùng không bao giờ báo.
+- Sửa camera bằng form ở thẻ Cài đặt không làm mất vùng.
+- Chưa có: chụp ảnh / gửi tin khi báo, hẹn giờ, báo khi đứng lâu hoặc khi vật biến mất.
+
+Thử (hình học bằng chương trình thử riêng, API trên bản sao cấu hình):
+
+| Tình huống | Kết quả |
+|---|---|
+| Điểm trong / ngoài vùng lõm (chữ L) | Đúng |
+| Người đứng gần camera, khung phủ từ giữa xuống đáy, vùng nhỏ giữa hình | `foot`, `center`: không báo; `touch`: báo |
+| Khung bao trùm hết vùng / khung cắt cạnh vùng / khung ngoài vùng | `touch`: báo / báo / không |
+| Vẽ đường viền có điểm nằm ngoài ảnh | Kẹp trong ảnh, không ghi tràn (ASan) |
+| Dưới 3 điểm, tọa độ ngoài 0..1, trùng tên, thiếu tên, `rule` lạ, JSON hỏng, camera không có | Từ chối, báo lý do |
+| Sửa camera bằng form | Vùng và `zones_only` giữ nguyên |
 
 ### Xung nhịp NPU
 
